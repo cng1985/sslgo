@@ -2,7 +2,7 @@
   <div>
     <div class="page-head">
       <div>
-        <h1>任务</h1>
+        <h1>任务记录</h1>
         <p>每次签发、跳过续期或重启 Nginx 都会留下记录。</p>
       </div>
       <el-button @click="load">刷新</el-button>
@@ -69,5 +69,5 @@ onMounted(load)
 </script>
 
 <style scoped>
-pre { white-space: pre-wrap; background: #17261f; color: #f6f1e7; padding: 16px; border-radius: 12px; }
+pre { white-space: pre-wrap; background: #14233e; color: #f4f7ff; padding: 16px; border-radius: 12px; }
 </style>

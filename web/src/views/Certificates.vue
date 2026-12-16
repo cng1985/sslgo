@@ -2,8 +2,8 @@
   <div>
     <div class="page-head">
       <div>
-        <h1>证书</h1>
-        <p>可以只向 ACME 申请，也可以申请后立刻部署到 Nginx。部署只覆盖证书目录里的域名.pem 和域名.key，例如 /usr/local/nginx/conf/certs/nbsaas.com.pem，然后重启 Nginx，不会修改配置文件。</p>
+        <h1>证书列表</h1>
+        <p>可单独申请证书，也可同时部署。部署会替换证书和私钥并重启 Nginx，保留原有配置。</p>
       </div>
       <el-button v-if="auth.can('certificate:create')" type="primary" @click="openCreate">新建证书</el-button>
     </div>

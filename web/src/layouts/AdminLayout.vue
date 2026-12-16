@@ -1,30 +1,38 @@
 <template>
-  <div class="shell">
-    <aside class="rail">
-      <div class="logo">
-        <span class="seal">证</span>
-        <div>
-          <strong class="brand-mark">证枢</strong>
-          <small>SSL 控制台</small>
-        </div>
-      </div>
-      <el-menu :default-active="route.path" router background-color="transparent" text-color="#d7e4dc" active-text-color="#f3d7a1">
-        <el-menu-item v-for="item in visible" :key="item.path" :index="item.path">{{ item.label }}</el-menu-item>
-      </el-menu>
+  <div class="shell" @keydown.esc="expanded = false">
+    <button v-if="expanded" class="backdrop" aria-label="关闭导航" @click="expanded = false"></button>
+    <aside class="rail" :class="{ expanded }">
+      <Brand />
+      <nav aria-label="主导航">
+        <section v-for="[group, links] of groups" :key="group">
+          <h2>{{ group }}</h2>
+          <router-link v-for="item in links" :key="item.path" :to="item.path" @click="expanded = false">
+            <el-icon><component :is="item.icon" /></el-icon>{{ item.label }}
+          </router-link>
+        </section>
+      </nav>
     </aside>
     <section class="main">
       <header class="top">
-        <div>
-          <span class="tenant">{{ auth.profile?.tenant?.name }}</span>
-        </div>
-        <div class="who">
-          <el-button v-if="auth.profile?.user?.mustChangePassword" link type="warning" @click="openPassword">请修改初始密码</el-button>
-          <span>{{ auth.name }}</span>
-          <el-button link @click="openPassword">修改密码</el-button>
-          <el-button link @click="logout">退出</el-button>
-        </div>
+        <button class="menu" aria-label="打开导航" :aria-expanded="expanded" @click="expanded = true">
+          <el-icon><Expand /></el-icon>
+        </button>
+        <span class="tenant"><el-icon><OfficeBuilding /></el-icon>{{ auth.profile?.tenant?.name }}</span>
+        <el-button v-if="auth.profile?.user?.mustChangePassword" link type="warning" @click="openPassword">请修改初始密码</el-button>
+        <el-dropdown trigger="click">
+          <button class="account">
+            <el-icon class="avatar"><UserFilled /></el-icon>
+            <span>{{ auth.name }}</span><el-icon><ArrowDown /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item :icon="Lock" @click="openPassword">修改密码</el-dropdown-item>
+              <el-dropdown-item :icon="SwitchButton" divided @click="logout">退出登录</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </header>
-      <main class="content">
+      <main :key="route.path" class="content">
         <router-view />
       </main>
     </section>
@@ -44,6 +52,9 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ArrowDown, Expand, Lock, OfficeBuilding, SwitchButton, UserFilled } from '@element-plus/icons-vue'
+import Brand from '../components/Brand.vue'
+import { pages } from '../navigation'
 import { ElMessage } from 'element-plus'
 import http from '../api/http'
 import { useAuthStore } from '../stores/auth'
@@ -51,17 +62,16 @@ import { useAuthStore } from '../stores/auth'
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
-const menus = [
-  { path: '/', label: '总览', perm: 'dashboard:summary' },
-  { path: '/certificates', label: '证书', perm: 'certificate:list' },
-  { path: '/datasources', label: '数据源', perm: 'datasource:list' },
-  { path: '/pipelines', label: '流水线', perm: 'etlJob:list' },
-  { path: '/tasks', label: '任务', perm: 'task:list' },
-  { path: '/schedules', label: '调度', perm: 'schedule:list' },
-  { path: '/users', label: '用户', perm: 'user:list' },
-  { path: '/roles', label: '角色', perm: 'role:list' }
-]
-const visible = computed(() => menus.filter((item) => auth.can(item.perm)))
+const expanded = ref(false)
+const groups = computed(() => {
+  const result = new Map()
+  for (const page of pages) {
+    if (!auth.can(page.perm)) continue
+    if (!result.has(page.group)) result.set(page.group, [])
+    result.get(page.group).push(page)
+  }
+  return result
+})
 const passwordOpen = ref(false)
 const password = reactive({ oldPassword: '', newPassword: '' })
 
@@ -85,55 +95,40 @@ function logout() {
 </script>
 
 <style scoped>
-.shell {
-  height: 100vh;
-  display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
-  overflow: hidden;
+.shell { height:100dvh; display:grid; grid-template-columns:224px minmax(0,1fr); overflow:hidden }
+.rail { background:white; border-right:1px solid var(--line); overflow:auto }
+.brand { height:72px; padding-left:26px; border-bottom:1px solid var(--line) }
+nav { padding:0 15px 24px }
+nav section { padding:21px 0 13px; border-bottom:1px solid var(--line) }
+nav section:last-child { border:0 }
+h2 { margin:0 14px 9px; color:#75839c; font-size:12px; font-weight:500; letter-spacing:.06em }
+nav a { display:flex; align-items:center; gap:13px; border-radius:8px; height:44px; margin:3px 0; padding:0 15px; color:#35435e; font-size:15px }
+nav a:not(.router-link-exact-active):hover { background:#f0f5ff }
+nav .router-link-exact-active { background:var(--el-color-primary); color:white; box-shadow:0 3px 8px #2565ed20 }
+.el-icon { font-size:19px }
+.main { display:flex; min-height:0; flex-direction:column; min-width:0 }
+.top { background:white; display:flex; justify-content:flex-end; align-items:center; gap:20px; padding:0 32px; min-height:72px; border-bottom:1px solid var(--line); font-size:14px }
+button { background:none; color:inherit; cursor:pointer; font:inherit; border:0; padding:0 }
+.tenant,.account { display:flex; gap:10px; align-items:center; color:#283852 }
+.account { border-left:1px solid var(--line); padding-left:20px }
+.account span { max-width:150px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.account .el-icon:last-child { font-size:13px }
+.avatar { background:#e1ecff; color:#578df7; border-radius:50%; width:34px; height:34px }
+.content { flex:1; overflow:auto; padding:30px 32px 48px }
+.menu,.backdrop { display:none }
+@media (max-width:960px) {
+  .shell { grid-template-columns:minmax(0,1fr) }
+  .rail { position:fixed; inset:0 auto 0 0; width:224px; z-index:1101; display:none }
+  .rail.expanded { display:block }
+  .backdrop { display:block; position:fixed; inset:0; background:#13234566; z-index:1100 }
+  .menu { display:flex; margin-right:auto; padding:8px }
+  .menu .el-icon { font-size:24px }
+  .top { min-height:60px; padding:0 16px; gap:12px }
+  .content { padding:22px 16px }
+  .account { padding-left:12px }
 }
-.rail {
-  background: var(--ink);
-  color: #e7f0ea;
-  padding: 22px 14px;
-  min-height: 0;
-  overflow-y: auto;
-}
-.logo { display: flex; gap: 12px; align-items: center; padding: 6px 10px 22px; }
-.logo strong { display: block; font-size: 22px; }
-.logo small { color: #b7c7be; }
-.seal {
-  width: 42px; height: 42px; border-radius: 50%;
-  display: grid; place-items: center;
-  border: 1px solid #d7b56a; color: #f3d7a1;
-  font-family: Palatino, "Songti SC", serif;
-}
-.main {
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.top {
-  flex: 0 0 64px;
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 0 28px; border-bottom: 1px solid var(--line); background: rgba(255,253,248,.92);
-}
-.tenant { color: #66756d; }
-.who { display: flex; gap: 12px; align-items: center; }
-.content {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 26px 28px 40px;
-}
-:deep(.el-menu) { border-right: 0; }
-:deep(.el-menu-item) { border-radius: 10px; margin-bottom: 4px; }
-:deep(.el-menu-item.is-active) { background: rgba(243, 215, 161, .12); }
-@media (max-width: 800px) {
-  .shell { height: auto; min-height: 100vh; grid-template-columns: 1fr; overflow: visible; }
-  .rail { padding-bottom: 8px; overflow: visible; }
-  .main { display: block; overflow: visible; }
-  .content { overflow: visible; }
+@media (max-width:600px) {
+  .tenant { display:none }
+  .account span { max-width:74px }
 }
 </style>

@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h1>签发流水线</h1>
-        <p>Extract 读取配置，Transform 向 ACME 申请证书。选择部署时，Load 才会替换文件并重启 Nginx。</p>
+        <p>查看证书申请与部署进度。选择部署后，流水线会替换证书文件并重启 Nginx。</p>
       </div>
     </div>
     <div class="panel">

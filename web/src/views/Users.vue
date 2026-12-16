@@ -2,7 +2,7 @@
   <div>
     <div class="page-head">
       <div>
-        <h1>用户</h1>
+        <h1>用户管理</h1>
         <p>用户属于当前登录租户。角色决定能否签发证书和重启 Nginx。</p>
       </div>
       <el-button v-if="auth.can('user:create')" type="primary" @click="open = true">新建用户</el-button>

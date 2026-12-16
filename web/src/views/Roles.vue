@@ -2,7 +2,7 @@
   <div>
     <div class="page-head">
       <div>
-        <h1>角色</h1>
+        <h1>角色权限</h1>
         <p>管理员拥有全部权限。运维可以签发和部署，只读账号只能查看。</p>
       </div>
     </div>
@@ -76,8 +76,8 @@ onMounted(load)
 </script>
 
 <style scoped>
-.layout { display: grid; grid-template-columns: 360px 1fr; gap: 16px; }
+.layout { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 16px; }
 .block { margin: 14px 0; }
 .block strong { display: block; margin-bottom: 6px; }
-@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .layout { grid-template-columns: 1fr; } }
 </style>

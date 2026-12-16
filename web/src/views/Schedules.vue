@@ -2,7 +2,7 @@
   <div>
     <div class="page-head">
       <div>
-        <h1>调度</h1>
+        <h1>定时调度</h1>
         <p>到期窗口外的自动执行会跳过，不会重复访问 Let's Encrypt。</p>
       </div>
       <el-button v-if="auth.can('schedule:create')" type="primary" @click="open = true">新建调度</el-button>
