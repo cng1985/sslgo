@@ -18,11 +18,17 @@ import (
 // Run 启动依赖注入容器和 HTTP 服务。
 func Run() {
 	if wantsVersion(os.Args[1:]) {
-		fmt.Println(appinfo.Version)
+		fmt.Printf("sslplatform %s commit=%s built=%s\n", appinfo.Version, appinfo.Commit, appinfo.BuildTime)
 		return
 	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "--check-config":
+			if _, err := config.Load(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
 		case "restore-backup":
 			if len(os.Args) != 4 {
 				fmt.Fprintln(os.Stderr, "restore-backup SOURCE NEW_DATABASE")

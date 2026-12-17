@@ -217,6 +217,7 @@ func resolveLocation() (location, error) {
 		dataFlag := fs.String("data-dir", "", "")
 		profileFlag := fs.String("profile", "", "")
 		legacyFlag := fs.String("config", "", "")
+		fs.Bool("check-config", false, "validate configuration and exit")
 		_ = fs.Parse(os.Args[1:])
 		if *baseFlag != "" {
 			base = *baseFlag
@@ -540,6 +541,7 @@ func applyFlags(cfg *Config) error {
 	fs.SetOutput(os.Stderr)
 	host := fs.String("server-host", "", "")
 	port := fs.Int("server-port", 0, "")
+	fs.Bool("check-config", false, "validate configuration and exit")
 	_ = fs.Parse(os.Args[1:])
 	if *host != "" {
 		cfg.Server.Host = *host

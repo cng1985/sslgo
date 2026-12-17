@@ -131,11 +131,11 @@ restrict,command="/usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin SSL_RECEIVE_HO
 停服后执行离线恢复，使用新路径以便保留现有库。下例假设已将密钥从安全备份取回到受限目录。将日期、路径及密钥文件名替换为实际值。
 
 ```sh
-bin/sslplatform restore-backup data/sslplatform.db.backups/sslgo-YYYY-MM-DD.db data/restored.db
+./sslplatform restore-backup data/sslplatform.db.backups/sslgo-YYYY-MM-DD.db data/restored.db
 install -m 600 /secure/sslplatform.db.material-key data/restored.db.material-key
 # 备份中包含通知渠道时还需执行下一行
 install -m 600 /secure/sslplatform.db.notify-key data/restored.db.notify-key
-SSL_DATABASE_PATH="$PWD/data/restored.db" bin/sslplatform
+SSL_DATABASE_PATH="$PWD/data/restored.db" ./sslplatform
 ```
 
 恢复命令会拒绝损坏的快照或已存在的目标库。恢复启动时会继续运行计划和待发送通知，演练时应隔离外部网络。确认健康检查、证书、调度和通知渠道后，再将服务配置持久切换到恢复路径。
@@ -209,9 +209,8 @@ var Dist embed.FS
 `web` 目录嵌入 `dist`。Gin 托管静态文件，未知的页面路径回退到 `index.html`，因此 Vue Router 的 history 模式可用。缺失的 JS、CSS 和图片返回 404。`/api` 只接受 POST。`GET /health/live` 与 `GET /health/ready` 返回真实的 200 或 503。
 
 ```sh
-cd web && npm install && npm run build
-CGO_ENABLED=0 go build -o bin/sslplatform ./cmd/server
-./bin/sslplatform
+make build
+./sslplatform
 ```
 
 浏览器打开 `http://127.0.0.1:8080`。
@@ -243,54 +242,62 @@ docker compose up --build
 
 把域名解析到这台机器，在页面上选择生产 ACME 目录并签发。部署只覆盖该目录中的 `域名.pem` 与 `域名.key`，例如 `nbsaas.com.pem` 和 `nbsaas.com.key`，然后重启 Nginx。Nginx 配置需要事先写好这两个文件的路径，平台不会改配置。
 
-## Linux 服务
+## 各平台发布
 
-在目标机器上用 root 安装 systemd 服务。服务以 root 运行，这样部署证书时可以写入 Nginx 目录并执行 `nginx` / `systemctl`。
-
-```sh
-sudo ./scripts/install-linux.sh --build
-```
-
-已经有二进制时：
-
-```sh
-sudo ./scripts/install-linux.sh --bin ./dist/sslplatform-linux-amd64
-```
-
-脚本会安装 `/usr/local/bin/sslplatform`，写入 `/etc/sslplatform/config.yaml` 和权限为 `0600` 的 `/etc/sslplatform/sslplatform.env`，数据放在 `/var/lib/sslplatform`。首次安装会生成管理员密码，写在 `/etc/sslplatform/initial-admin.txt`。再次执行会替换程序并重启，已有配置、密钥和管理员密码保持不变。`--addr` 只在首次安装时生效。
-
-同时准备 HTTP-01 目录 `/var/www/acme` 和证书目录 `/usr/local/nginx/conf/certs`。控制台默认是 `http://127.0.0.1:8080`。日志用 `journalctl -u sslplatform -f`。
-
-```sh
-./scripts/install-linux.sh status
-sudo ./scripts/install-linux.sh uninstall
-sudo ./scripts/install-linux.sh uninstall --purge
-```
-
-`uninstall` 保留配置和数据库。`--purge` 会删除这两项目录。
-
-## 各平台应用
-
-在 Windows 上生成 Linux、Windows 和 macOS 的可执行文件与压缩包：
+从 Git 工作区执行构建，需 Git、Go 1.24.6 或更高版本、与 Vite 兼容的 Node.js 和 npm。Windows 可使用 CMD 入口，两个入口都支持指定目标和版本。
 
 ```bat
 scripts\build-platforms.cmd
 scripts\build-platforms.cmd -Version 1.2.0 -Platform linux/amd64,windows/amd64
-scripts\build-platforms.cmd -SkipWeb
 ```
 
-默认目标是 `linux/amd64`、`linux/arm64`、`linux/arm/7`、`windows/amd64`、`windows/arm64`、`darwin/amd64`、`darwin/arm64`。产物在 `dist/`：
+Linux CI 使用 PowerShell 7。以下命令生成 Windows amd64、Linux amd64 和 Linux arm64 三个平台的发布包。
 
-| 文件 | 内容 |
-| --- | --- |
-| `sslplatform-linux-amd64` | 裸二进制，可直接交给安装脚本的 `--bin` |
-| `sslplatform-linux-armv7` | 32 位 ARM，`GOARM=7` |
-| `sslplatform-<系统>-<架构>.zip` | 程序、`configs/application*.yaml` 和启动脚本 |
-| `SHA256SUMS.txt` | 上述文件的 SHA-256 |
+```sh
+pwsh -NoProfile -File scripts/build-platforms.ps1
+(cd release && sha256sum -c SHA256SUMS.txt)
+```
 
-压缩包在对应目录下执行 `sslplatform`、`sslplatform.exe` 或 `start.sh` / `start.cmd`。版本号写入 `internal/appinfo.Version`。需要 Go 1.24 和 Node.js；前端已经构建过时可以用 `-SkipWeb`。
+脚本按锁文件安装依赖，执行 Web 工程的检查、测试和构建，再复用同一份前端产物交叉编译。当前启用 `web/`，若有 `web-admin/` 也会执行。默认版本取当前 Git 提交的前 12 位。用 `-Output` 改变发布目录，使用 `-SkipZip` 时在新目录生成解压布局，已有同名目录会阻止覆盖。
+
+每个 ZIP 顶层包含程序、三份 `configs/` 模板、`VERSION.txt` 和 `SHA256SUMS.txt`。配置来源为 HEAD 中的模板，会移除密码与 JWT 密钥字段。数据库迁移编译在程序中。Linux 包附带安装脚本和运行脚本，Windows 包附带 `start.cmd`。分发前应核对可信来源提供的包校验值。
+
+## Linux 运行与安装
+
+解压到独立目录并以同一账号管理。直接运行前通过环境设置 `SSL_JWT_SECRET` 和 `SSL_ADMIN_PASSWORD`，重启时保持 JWT 密钥一致。源码目录执行 `make build` 后可用 `sh scripts/sslplatform.sh start`。
+
+```sh
+sha256sum -c SHA256SUMS.txt
+chmod +x sslplatform
+./sslplatform --version
+APP_PROFILE=pro ./sslplatform --check-config
+sh sslplatform.sh start
+sh sslplatform.sh status
+curl -fsS http://127.0.0.1:8080/health/ready
+sh sslplatform.sh logs
+sh sslplatform.sh restart
+sh sslplatform.sh stop
+```
+
+`status` 运行中返回 0，停止时返回 3。无参数或参数错误返回 2。独立模式使用 Linux /proc、flock 和 `run/sslplatform.pid`。停止等待最多 30 秒，超时保留记录并中止重启。日志追加到 `logs/sslplatform.log`，建议用 logrotate 按 50 MiB 轮转，保留 7 份并启用 copytruncate。`logs` 从最近 100 行开始跟踪，Ctrl+C 只退出查看。
+
+安装到使用 systemd 的主机时，在可信的解压目录执行下列命令。首次安装会先以原账号停止该目录的独立实例。安装不会自动迁移解压目录的本地数据，如需沿用，请先按备份恢复流程迁移数据库和配套密钥。
+
+```sh
+sudo sh install-linux.sh --addr 127.0.0.1:8080
+sudo sh /opt/sslplatform/sslplatform.sh status
+sudo sh /opt/sslplatform/sslplatform.sh logs
+```
+
+服务默认以专用账号 `sslplatform` 和 `pro` 环境运行。程序和管理入口位于 `/opt/sslplatform`，配置在其 `configs/` 下，数据在 `/var/lib/sslplatform`。初次安装生成的管理员密码和 JWT 密钥保存在权限为 0600 的 `configs/sslplatform.env` 中。首次登录后修改密码。按实际需要单独授予 Nginx 目录写入和重载权限。安装后的五个运行命令使用 systemctl 和 journalctl。
+
+更新前保存一致的数据库、密钥与配置备份。解压新包到新目录，执行 `sudo sh install-linux.sh`。已有配置会保留，监听地址以环境文件中的 `SSL_SERVER_ADDR` 为准。旧版 root 服务升级时将原 `/etc/sslplatform` 配置复制到新位置，并把原数据目录的所有者改为专用账号。检查旧配置中使用的绝对路径和权限。安装器检查服务状态及 `/health/ready` 的 HTTP 200，失败时返回非零。旧程序和 Unit 的恢复步骤见 `/opt/sslplatform/backups/*/RESTORE.txt`。回切前必须验证数据库兼容性。
+
+源码目录可使用 `sudo sh scripts/install-linux.sh --bin ./sslplatform`，或在构建好 Web 后使用 `--build`。从发布包执行 `sudo sh install-linux.sh uninstall` 保留配置、备份和数据。仅在确认要清除整个安装目录和数据目录时追加 `--purge`。
 
 ## 测试
+
+前端产物 `web/dist/` 不纳入 Git。首次执行 Go 检查前运行 `make web`，或直接使用 `make test` 自动补建缺失的前端资源。
 
 ```sh
 go vet ./...

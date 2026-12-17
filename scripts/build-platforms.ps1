@@ -1,285 +1,159 @@
-# 在 Windows 上生成各个平台的证枢应用。
-# 示例：
-#   powershell -ExecutionPolicy Bypass -File .\scripts\build-platforms.ps1
-#   .\scripts\build-platforms.ps1 -Version 1.2.0 -Platform linux/amd64,windows/amd64
-#   .\scripts\build-platforms.cmd -SkipWeb
+#requires -Version 5.1
 [CmdletBinding()]
 param(
-    [string]$Version = "",
-    [string]$Output = "dist",
-    [string[]]$Platform = @(),
-    [switch]$SkipWeb,
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,95}$')]
+    [string]$Version,
+    [string[]]$Platform = @('windows/amd64', 'linux/amd64', 'linux/arm64'),
+    [string]$Output = 'release',
     [switch]$SkipZip
 )
 
-$ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$app = 'sslplatform'
+$encoding = [Text.UTF8Encoding]::new($false)
 
-function Write-Utf8NoBom {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [Parameter(Mandatory = $true)][string]$Value
-    )
-    $encoding = New-Object System.Text.UTF8Encoding $false
-    [System.IO.File]::WriteAllText($Path, $Value, $encoding)
+function Invoke-Checked([string]$Tool, [string[]]$Arguments) {
+    & $Tool @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Tool exited with status $LASTEXITCODE" }
 }
 
-function Invoke-Checked {
-    param(
-        [Parameter(Mandatory = $true)][string]$FileName,
-        [Parameter(Mandatory = $true)][string[]]$ArgumentList
-    )
-    & $FileName @ArgumentList
-    if ($LASTEXITCODE -ne 0) {
-        throw "$FileName 退出码 $LASTEXITCODE"
-    }
+function Write-Lines([string]$File, [string[]]$Lines) {
+    [IO.File]::WriteAllText($File, ($Lines -join "`n") + "`n", $encoding)
 }
 
-function Get-RepoRoot {
-    $here = Split-Path -Parent $PSCommandPath
-    $root = Resolve-Path (Join-Path $here "..")
-    if (-not (Test-Path (Join-Path $root "go.mod"))) {
-        throw "未在脚本上级目录找到 go.mod"
-    }
-    return $root.Path
+function Get-Checksum([string]$File, [string]$Name) {
+    $hash = (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant()
+    return "$hash  $Name"
 }
 
-function Get-BuildVersion {
-    param([string]$Requested, [string]$Root)
-    if ($Requested) {
-        return $Requested
-    }
-    $git = Get-Command git -ErrorAction SilentlyContinue
-    if ($git) {
-        try {
-            $described = & git -C $Root describe --tags --always --dirty 2>$null
-            if ($LASTEXITCODE -eq 0 -and $described) {
-                return $described.Trim()
+function Build-Frontend([string]$Dir) {
+    Push-Location -LiteralPath $Dir
+    try {
+        if (!(Test-Path -LiteralPath 'package-lock.json' -PathType Leaf)) {
+            throw "Missing npm lockfile in $Dir"
+        }
+        $manifest = Get-Content -LiteralPath package.json -Raw -Encoding UTF8 | ConvertFrom-Json
+        $npm = if ($env:OS -eq 'Windows_NT') { 'npm.cmd' } else { 'npm' }
+        Invoke-Checked $npm @('ci', '--no-audit', '--no-fund')
+        foreach ($check in @('lint', 'typecheck', 'type-check', 'test')) {
+            if ($manifest.scripts.PSObject.Properties.Name -contains $check) {
+                Invoke-Checked $npm @('run', $check)
             }
         }
-        catch {
+        if (Test-Path -LiteralPath 'dist/index.html') { Remove-Item -LiteralPath 'dist/index.html' }
+        Invoke-Checked $npm @('run', 'build')
+        if (!(Test-Path -LiteralPath 'dist/index.html' -PathType Leaf) -or
+            (Get-Item -LiteralPath 'dist/index.html').Length -eq 0) {
+            throw "$Dir did not generate dist/index.html"
         }
-    }
-    return "1.0.0"
+    } finally { Pop-Location }
 }
 
-function Convert-Platform {
-    param([string]$Text)
-    $parts = $Text.Split("/")
-    if ($parts.Length -lt 2 -or $parts.Length -gt 3) {
-        throw "平台格式应为 os/arch 或 os/arch/goarm，收到: $Text"
+function Copy-Templates([string]$Stage) {
+    $configs = Join-Path $Stage 'configs'
+    [void][IO.Directory]::CreateDirectory($configs)
+    # Use only tracked templates. Never copy the developer's working configs or .env.
+    foreach ($file in @('application.yaml', 'application-dev.yaml', 'application-pro.yaml')) {
+        $lines = Invoke-Checked git @('show', "HEAD:configs/$file")
+        $safe = @($lines | Where-Object { $_ -notmatch '^\s*(jwt_secret|admin_password)\s*:' })
+        if (!$safe.Count -or ($safe -match '(?i)(password|secret|private_key|token|dsn)\s*:')) {
+            throw "Review credential fields in $file"
+        }
+        Write-Lines (Join-Path $configs $file) $safe
     }
-    $arm = ""
-    if ($parts.Length -eq 3) {
-        $arm = $parts[2]
-    }
-    return @{ OS = $parts[0]; Arch = $parts[1]; Arm = $arm }
 }
 
-function Get-Targets {
-    param([string[]]$Requested)
-    if ($Requested -and $Requested.Count -gt 0) {
-        $list = @()
-        foreach ($item in $Requested) {
-            foreach ($piece in ($item -split ",")) {
-                $name = $piece.Trim()
-                if ($name) {
-                    $list += Convert-Platform $name
-                }
-            }
-        }
-        return $list
-    }
-    return @(
-        @{ OS = "linux"; Arch = "amd64"; Arm = "" },
-        @{ OS = "linux"; Arch = "arm64"; Arm = "" },
-        @{ OS = "linux"; Arch = "arm"; Arm = "7" },
-        @{ OS = "windows"; Arch = "amd64"; Arm = "" },
-        @{ OS = "windows"; Arch = "arm64"; Arm = "" },
-        @{ OS = "darwin"; Arch = "amd64"; Arm = "" },
-        @{ OS = "darwin"; Arch = "arm64"; Arm = "" }
-    )
-}
-
-function Build-Web {
-    param([string]$Root)
-    $distIndex = Join-Path $Root "web\dist\index.html"
-    if ($SkipWeb) {
-        if (-not (Test-Path $distIndex)) {
-            throw "已指定 -SkipWeb，但缺少 $distIndex"
-        }
-        Write-Host "跳过前端构建"
-        return
-    }
-    $npm = Get-Command npm -ErrorAction SilentlyContinue
-    if (-not $npm) {
-        throw "未找到 npm。安装 Node.js 后重试，或在已有前端产物时使用 -SkipWeb"
-    }
-    Write-Host "正在构建前端"
-    Push-Location (Join-Path $Root "web")
+function New-Archive([string]$Stage, [string]$Zip) {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::Open($Zip, [IO.Compression.ZipArchiveMode]::Create)
     try {
-        Invoke-Checked npm @("install")
-        Invoke-Checked npm @("run", "build")
-    }
-    finally {
-        Pop-Location
-    }
-    if (-not (Test-Path $distIndex)) {
-        throw "前端构建后仍缺少 $distIndex"
-    }
-}
-
-function Get-BinaryName {
-    param($Target)
-    $name = "sslplatform-$($Target.OS)-$($Target.Arch)"
-    if ($Target.Arm) {
-        $name = "$name" + "v$($Target.Arm)"
-    }
-    if ($Target.OS -eq "windows") {
-        $name += ".exe"
-    }
-    return $name
-}
-
-function New-Package {
-    param(
-        [string]$Root,
-        [string]$BinaryPath,
-        [string]$ZipPath,
-        $Target
-    )
-    $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("sslplatform-" + [guid]::NewGuid().ToString("N"))
-    New-Item -ItemType Directory -Path (Join-Path $stage "configs") | Out-Null
-    $exeName = "sslplatform"
-    if ($Target.OS -eq "windows") {
-        $exeName = "sslplatform.exe"
-        $launcher = ((@(
-                '@echo off',
-                'cd /d "%~dp0"',
-                'sslplatform.exe'
-            ) -join "`r`n") + "`r`n")
-        Write-Utf8NoBom (Join-Path $stage "start.cmd") $launcher
-    }
-    else {
-        $launcher = ((@(
-                '#!/bin/sh',
-                'cd "$(dirname "$0")" || exit 1',
-                'chmod +x ./sslplatform',
-                'exec ./sslplatform'
-            ) -join "`n") + "`n")
-        Write-Utf8NoBom (Join-Path $stage "start.sh") $launcher
-    }
-    Copy-Item $BinaryPath (Join-Path $stage $exeName)
-    Copy-Item (Join-Path $Root "configs\application.yaml") (Join-Path $stage "configs\application.yaml")
-    Copy-Item (Join-Path $Root "configs\application-dev.yaml") (Join-Path $stage "configs\application-dev.yaml")
-    Copy-Item (Join-Path $Root "configs\application-pro.yaml") (Join-Path $stage "configs\application-pro.yaml")
-    if (Test-Path $ZipPath) {
-        Remove-Item $ZipPath -Force
-    }
-    New-ZipFromDirectory -SourceDir $stage -ZipPath $ZipPath
-    Remove-Item $stage -Recurse -Force
-}
-
-function New-ZipFromDirectory {
-    param(
-        [Parameter(Mandatory = $true)][string]$SourceDir,
-        [Parameter(Mandatory = $true)][string]$ZipPath
-    )
-    Add-Type -AssemblyName System.IO.Compression | Out-Null
-    Add-Type -AssemblyName System.IO.Compression.FileSystem | Out-Null
-    $zip = [System.IO.Compression.ZipFile]::Open($ZipPath, [System.IO.Compression.ZipArchiveMode]::Create)
-    try {
-        $root = (Resolve-Path $SourceDir).Path.TrimEnd('\', '/')
-        Get-ChildItem -Path $root -Recurse -File | ForEach-Object {
-            $relative = $_.FullName.Substring($root.Length).TrimStart('\', '/')
-            $entryName = $relative -replace '\\', '/'
-            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $zip,
-                $_.FullName,
-                $entryName,
-                [System.IO.Compression.CompressionLevel]::Optimal
-            )
+        foreach ($file in (Get-ChildItem -LiteralPath $Stage -File -Recurse)) {
+            $relative = $file.FullName.Substring($Stage.Length + 1).Replace('\','/')
+            $entry = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $relative)
+            if ($relative -eq $app -or $relative.EndsWith('.sh')) {
+                $entry.ExternalAttributes = 0x81ed0000
+            } else { $entry.ExternalAttributes = 0x81a40000 }
         }
+    } finally { $archive.Dispose() }
+}
+
+$targets = @($Platform -split ',' | ForEach-Object { $_.Trim() } | Select-Object -Unique)
+if (!$targets.Count) { throw 'No platforms specified' }
+foreach ($target in $targets) {
+    if ($target -cnotmatch '^(linux/(amd64|arm64|386|arm/[567])|windows/(amd64|arm64|386)|darwin/(amd64|arm64))$') {
+        throw "Unsupported target: $target"
     }
-    finally {
-        $zip.Dispose()
-    }
 }
-
-$root = Get-RepoRoot
-$version = Get-BuildVersion -Requested $Version -Root $root
-$targets = @(Get-Targets -Requested $Platform)
-if ($targets.Count -eq 0) {
-    throw "没有可编译的平台"
+$original = @{}
+foreach ($name in 'GOOS','GOARCH','GOARM','CGO_ENABLED') {
+    $original[$name] = [Environment]::GetEnvironmentVariable($name)
 }
-$outDir = $Output
-if (-not [System.IO.Path]::IsPathRooted($outDir)) {
-    $outDir = Join-Path $root $outDir
-}
-New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-
-$go = Get-Command go -ErrorAction SilentlyContinue
-if (-not $go) {
-    throw "未找到 go。请安装 Go 1.24 或更高版本并加入 PATH"
-}
-
-Build-Web -Root $root
-
-$saved = @{
-    CGO_ENABLED = $env:CGO_ENABLED
-    GOOS        = $env:GOOS
-    GOARCH      = $env:GOARCH
-    GOARM       = $env:GOARM
-}
-$checksums = New-Object System.Collections.Generic.List[string]
+$work = $null
+Push-Location -LiteralPath $root
 try {
-    $env:CGO_ENABLED = "0"
-    Push-Location $root
-    foreach ($target in $targets) {
-        if (-not $target.OS -or -not $target.Arch) {
-            throw "无法识别平台: $target"
-        }
-        $binaryName = Get-BinaryName $target
-        $binaryPath = Join-Path $outDir $binaryName
-        $env:GOOS = $target.OS
-        $env:GOARCH = $target.Arch
-        if ($target.Arm) {
-            $env:GOARM = $target.Arm
-        }
-        else {
-            Remove-Item Env:GOARM -ErrorAction SilentlyContinue
-        }
-        $ldflags = "-s -w -X sslplatform/internal/appinfo.Version=$version"
-        Write-Host "正在编译 $binaryName"
-        Invoke-Checked go @("build", "-trimpath", "-ldflags", $ldflags, "-o", $binaryPath, "./cmd/server")
-        $hash = (Get-FileHash -Algorithm SHA256 -Path $binaryPath).Hash.ToLowerInvariant()
-        $checksums.Add("$hash  $binaryName")
-        if (-not $SkipZip) {
-            $zipStem = $binaryName
-            if ($zipStem.EndsWith(".exe")) {
-                $zipStem = $zipStem.Substring(0, $zipStem.Length - 4)
-            }
-            $zipName = "$zipStem.zip"
-            $zipPath = Join-Path $outDir $zipName
-            New-Package -Root $root -BinaryPath $binaryPath -ZipPath $zipPath -Target $target
-            $zipHash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
-            $checksums.Add("$zipHash  $zipName")
-        }
-    }
-}
-finally {
-    Pop-Location
-    foreach ($name in @("CGO_ENABLED", "GOOS", "GOARCH", "GOARM")) {
-        $value = $saved[$name]
-        if ($null -eq $value) {
-            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
-        }
-        else {
-            Set-Item "Env:$name" $value
-        }
-    }
-}
+    $commit = Invoke-Checked git @('rev-parse','--verify','HEAD')
+    if ($commit -notmatch '^[0-9a-f]{40,64}$') { throw 'Invalid Git commit' }
+    if (!$Version) { $Version = $commit.Substring(0,12) }
+    $stamp = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $info = "$app/internal/appinfo"
+    $flags = "-s -w -X $info.Version=$Version -X $info.Commit=$commit -X $info.BuildTime=$stamp"
+    $out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+    [void][IO.Directory]::CreateDirectory($out)
+    $work = Join-Path $out ('.build-' + [Guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($work)
 
-$sumPath = Join-Path $outDir "SHA256SUMS.txt"
-Write-Utf8NoBom $sumPath (($checksums -join "`n") + "`n")
-Write-Host "已生成到 $outDir"
-Write-Host "版本 $version"
+    Build-Frontend 'web'
+    if (Test-Path -LiteralPath 'web-admin' -PathType Container) { Build-Frontend 'web-admin' }
+    $env:CGO_ENABLED = '0'
+    $sums = @()
+    foreach ($target in $targets) {
+        $parts = $target.Split('/')
+        $env:GOOS = $parts[0]
+        $env:GOARCH = $parts[1]
+        $env:GOARM = if ($parts.Length -eq 3) { $parts[2] } else { $null }
+        $name = "$app-" + $target.Replace('/arm/','/armv').Replace('/','-')
+        $stage = Join-Path $work $name
+        $exe = if ($env:GOOS -eq 'windows') { "$app.exe" } else { $app }
+        Copy-Templates $stage
+        Write-Host "Building $target"
+        Invoke-Checked go @('build','-trimpath','-ldflags',$flags,'-o',(Join-Path $stage $exe),'./cmd/server')
+        if ($env:GOOS -eq 'linux') {
+            foreach ($script in 'install-linux.sh', "$app.sh") {
+                $src = Join-Path $PSScriptRoot $script
+                if ([IO.File]::ReadAllText($src).Contains("`r")) { throw "LF required: $src" }
+                Copy-Item -LiteralPath $src -Destination $stage
+            }
+        } elseif ($env:GOOS -eq 'windows') {
+            [IO.File]::WriteAllText((Join-Path $stage 'start.cmd'), "@echo off`r`ncd /d `"%~dp0`" || exit /b 1`r`nsslplatform.exe`r`n", $encoding)
+        }
+        # Schema creation and migrations are compiled into cmd/server (app.Bootstrap).
+        Write-Lines (Join-Path $stage 'VERSION.txt') @("version=$Version","commit=$commit","built=$stamp","platform=$target",'migrations=embedded')
+        $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File | Sort-Object FullName)
+        $manifest = foreach ($file in $files) {
+            $relative = $file.FullName.Substring($stage.Length + 1).Replace('\','/')
+            Get-Checksum $file.FullName $relative
+        }
+        Write-Lines (Join-Path $stage 'SHA256SUMS.txt') $manifest
+        if ($SkipZip) {
+            $sums += Get-Checksum (Join-Path $stage 'SHA256SUMS.txt') "$name/SHA256SUMS.txt"
+            if (Test-Path -LiteralPath (Join-Path $out $name)) { throw "Output already exists: $name" }
+        } else {
+            $zip = Join-Path $work "$name.zip"
+            New-Archive $stage $zip
+            $sums += Get-Checksum $zip "$name.zip"
+            Remove-Item -LiteralPath $stage -Recurse -Force
+        }
+    }
+    Write-Lines (Join-Path $work 'SHA256SUMS.txt') $sums
+    Get-ChildItem -LiteralPath $work | ForEach-Object {
+        Move-Item -LiteralPath $_.FullName -Destination (Join-Path $out $_.Name) -Force
+    }
+    Write-Host "Released $Version ($commit) to $out"
+} finally {
+    Pop-Location
+    foreach ($name in $original.Keys) { [Environment]::SetEnvironmentVariable($name, $original[$name]) }
+    if ($work -and (Test-Path -LiteralPath $work)) { Remove-Item -LiteralPath $work -Recurse -Force }
+}

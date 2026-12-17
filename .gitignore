@@ -1,8 +1,14 @@
 /bin/
 /dist/
+/web/dist/
 /data/
 *.db
 web/node_modules/
 .DS_Store
 *.notify-key
 *.material-key
+
+/release/
+/sslplatform
+/run/
+/logs/

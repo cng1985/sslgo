@@ -1,16 +1,19 @@
 GO ?= go
-BIN ?= bin/sslplatform
+BIN ?= sslplatform
 
 .PHONY: web test build run install
 
 web:
-	cd web && npm install && npm run build
+	cd web && npm ci && npm test && npm run build
 
-test:
+web/dist/index.html:
+	$(MAKE) web
+
+test: web/dist/index.html
 	$(GO) test ./...
 
 build: web
-	CGO_ENABLED=0 $(GO) build -o $(BIN) ./cmd/server
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-X sslplatform/internal/appinfo.Commit=$$(git rev-parse HEAD) -X sslplatform/internal/appinfo.BuildTime=$$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o $(BIN) ./cmd/server
 
 run: build
 	./$(BIN)

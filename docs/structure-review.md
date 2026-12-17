@@ -11,7 +11,7 @@
 | A08 | 存在稳定性缺口。platform/domain/page.go 限制每页最多 100 条，query/repository.go 采用白名单和 ID 排序。certificate/repository.go 的 Expiring 仅按 not_after 排序，截取 8 条，同一到期时间的记录顺序没有保证。 | 增加 id 作为次排序键，并用超过 8 条同一到期时间的证书测试。 |
 | A09–10 | 部分符合。configs 下三份配置齐全。internal/platform/database/database.go 直接打开 SQLite，其他三种驱动直接报错。未采用规范的 go-common 四库实现。 | 目前按 docs/decisions.md 限定 SQLite。若扩展数据库，先建立驱动、迁移与回滚测试矩阵。 |
 | A11、A16 | 单控制台。web/module.go、embed.go、static.go 挂载根路径 SPA，用户和角色管理也在 web/，与规范中独立 web-admin/ 布局有差异。platform/server/health.go 有存活与数据库就绪检查。 | 保留现有根路径兼容性。如拆分管理端，同步迁移 Vite base、路由、嵌入路径和后端权限测试。当前没有双端专属入口可验收。 |
-| A12 | 有 scripts/build-platforms.cmd、build-platforms.ps1、install-linux.sh。打包脚本生成 start.sh，缺少按程序名命名的 sslplatform.sh。 | 补齐运行脚本并在解压目录实测五项操作与升级保留。 |
+| A12 | 补充复查。四个脚本已齐全，Linux amd64 解压运行、并发启停、日志和超时测试通过，已在隔离环境验证安装及更新保留配置数据。 | Windows CMD、ARM64 实机及真实 systemd 主机仍需部署验证。 |
 | A13 | 未验证备份恢复、失败升级和重放。 | 使用隔离数据库演练并记录恢复结果。 |
 | A14–15 | 按需组合模块，已有 docs/architecture.md 和 docs/decisions.md。未见规范商品样板及其跨模块事务验证。 | 不为检查创建无关业务。若要求样板验收，另行准备验证工程。 |
 

@@ -1,1 +1,0 @@
-import r from"./Activity-X0oOCXnc.js";import{o as e,i as o}from"./index-SGivoJa4.js";import"./utils-BFD9v-0n.js";import"./RecordTable-DQXhCFhi.js";import"./usePagedList-Dly83nzJ.js";const n={__name:"Delivery",setup(t){return(i,m)=>(e(),o(r,{delivery:""}))}};export{n as default};
