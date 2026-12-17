@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -16,8 +17,9 @@ import (
 var usernameRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9._-]{2,31}$`)
 
 type Resource struct {
-	repo *Repository
-	cfg  *config.Config
+	repo   *Repository
+	access *authority
+	cfg    *config.Config
 }
 
 func NewResource(repo *Repository, cfg *config.Config) *Resource {
@@ -107,6 +109,9 @@ func (s *Resource) createUser(ctx context.Context, tenantID uint, req UserCreate
 	if len(req.Password) < 8 {
 		return nil, apperror.New(400, "密码至少 8 位")
 	}
+	if _, ok := s.access.owned["user:assignRole"]; !s.access.admin && !ok && len(req.RoleIDs) > 0 {
+		return nil, apperror.New(403, "创建用户时分配角色需要分配权限")
+	}
 	roles, err := s.mustRoles(ctx, tenantID, req.RoleIDs)
 	if err != nil {
 		return nil, err
@@ -125,7 +130,7 @@ func (s *Resource) createUser(ctx context.Context, tenantID uint, req UserCreate
 	if err := s.repo.CreateUser(ctx, user); err != nil {
 		return nil, err
 	}
-	if err := s.repo.ReplaceUserRoles(ctx, user.ID, req.RoleIDs); err != nil {
+	if err := s.repo.ReplaceUserRoles(ctx, user.ID, uniqueUints(req.RoleIDs)); err != nil {
 		return nil, err
 	}
 	return toUserView(user, roles), nil
@@ -134,6 +139,9 @@ func (s *Resource) createUser(ctx context.Context, tenantID uint, req UserCreate
 func (s *Resource) updateUser(ctx context.Context, actorID, tenantID uint, req UserUpdateRequest) (*UserView, error) {
 	user, err := s.repo.GetUser(ctx, tenantID, req.ID)
 	if err != nil {
+		return nil, err
+	}
+	if err = s.checkTarget(ctx, user.ID); err != nil {
 		return nil, err
 	}
 	if req.Status != "" && req.Status != StatusActive && req.Status != StatusDisabled {
@@ -180,6 +188,9 @@ func (s *Resource) deleteUser(ctx context.Context, actorID, tenantID, id uint) e
 	if err != nil {
 		return err
 	}
+	if err = s.checkTarget(ctx, user.ID); err != nil {
+		return err
+	}
 	if err := s.guardLastAdmin(ctx, tenantID, user, true); err != nil {
 		return err
 	}
@@ -204,12 +215,18 @@ func (s *Resource) listUsers(ctx context.Context, tenantID uint, req UserListReq
 }
 
 func (s *Resource) assignRoles(ctx context.Context, tenantID uint, req UserAssignRoleRequest) (*UserView, error) {
+	if req.RoleIDs == nil {
+		return nil, apperror.New(400, "请提供角色列表")
+	}
 	user, err := s.repo.GetUser(ctx, tenantID, req.UserID)
 	if err != nil {
 		return nil, err
 	}
 	roles, err := s.mustRoles(ctx, tenantID, req.RoleIDs)
 	if err != nil {
+		return nil, err
+	}
+	if err = s.checkTarget(ctx, user.ID); err != nil {
 		return nil, err
 	}
 	keepsAdmin := false
@@ -223,7 +240,7 @@ func (s *Resource) assignRoles(ctx context.Context, tenantID uint, req UserAssig
 			return nil, err
 		}
 	}
-	if err := s.repo.ReplaceUserRoles(ctx, user.ID, req.RoleIDs); err != nil {
+	if err := s.repo.ReplaceUserRoles(ctx, user.ID, uniqueUints(req.RoleIDs)); err != nil {
 		return nil, err
 	}
 	return toUserView(user, roles), nil
@@ -236,6 +253,7 @@ func (s *Resource) createRole(ctx context.Context, tenantID uint, req RoleCreate
 	if isBuiltIn(req.Code) {
 		return nil, apperror.New(409, "不能使用内置角色编码")
 	}
+	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" {
 		return nil, apperror.New(400, "请填写角色名称")
 	}
@@ -251,6 +269,10 @@ func (s *Resource) updateRole(ctx context.Context, tenantID uint, req RoleUpdate
 	if err != nil {
 		return nil, err
 	}
+	if err = s.checkRoles(ctx, []Role{*role}); err != nil {
+		return nil, err
+	}
+	req.Name = strings.TrimSpace(req.Name)
 	if req.Name != "" {
 		role.Name = req.Name
 	}
@@ -294,6 +316,12 @@ func (s *Resource) grant(ctx context.Context, tenantID uint, req RoleGrantReques
 	if role.Code == RoleAdmin {
 		return nil, apperror.New(400, "管理员角色始终拥有全部权限")
 	}
+	if err = s.checkRoles(ctx, []Role{*role}); err != nil {
+		return nil, err
+	}
+	if req.PermissionIDs == nil {
+		return nil, apperror.New(400, "请提供权限列表")
+	}
 	perms, err := s.repo.PermissionsByIDs(ctx, req.PermissionIDs)
 	if err != nil {
 		return nil, err
@@ -301,7 +329,10 @@ func (s *Resource) grant(ctx context.Context, tenantID uint, req RoleGrantReques
 	if len(perms) != len(uniqueUints(req.PermissionIDs)) {
 		return nil, apperror.New(400, "包含不存在的权限")
 	}
-	if err := s.repo.ReplaceRolePermissions(ctx, role.ID, req.PermissionIDs); err != nil {
+	if err = s.access.checkPermissions(perms); err != nil {
+		return nil, err
+	}
+	if err := s.repo.ReplaceRolePermissions(ctx, role.ID, uniqueUints(req.PermissionIDs)); err != nil {
 		return nil, err
 	}
 	return s.roleView(ctx, role)
@@ -429,7 +460,7 @@ func (s *Resource) mustRoles(ctx context.Context, tenantID uint, ids []uint) ([]
 	if len(roles) != len(ids) {
 		return nil, apperror.New(400, "包含不存在的角色")
 	}
-	return roles, nil
+	return roles, s.checkRoles(ctx, roles)
 }
 
 func (s *Resource) guardLastAdmin(ctx context.Context, tenantID uint, user *User, removing bool) error {
@@ -494,9 +525,6 @@ func uniqueUints(ids []uint) []uint {
 	seen := map[uint]struct{}{}
 	out := make([]uint, 0, len(ids))
 	for _, id := range ids {
-		if id == 0 {
-			continue
-		}
 		if _, ok := seen[id]; ok {
 			continue
 		}

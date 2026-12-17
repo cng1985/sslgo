@@ -118,6 +118,9 @@ func syncBuiltinGrants(db *gorm.DB) error {
 		byKey[perm.Key()] = perm.ID
 	}
 	for _, role := range roles {
+		if role.CustomGrants && role.Code != auth.RoleAdmin {
+			continue
+		}
 		var existing []auth.RolePermission
 		if err := db.Where("role_id = ?", role.ID).Find(&existing).Error; err != nil {
 			return err

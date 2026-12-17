@@ -27,9 +27,20 @@ func JSON(c *gin.Context, dst any) error {
 		return apperror.New(400, "请求 JSON 无效")
 	}
 	var target struct {
-		ID uint `json:"id"`
+		ID     uint `json:"id"`
+		RoleID uint `json:"roleId"`
+		UserID uint `json:"userId"`
 	}
-	if json.Unmarshal(raw, &target) == nil && target.ID != 0 {
+	if json.Unmarshal(raw, &target) == nil {
+		if target.ID == 0 {
+			target.ID = target.RoleID
+		}
+		if target.ID == 0 {
+			target.ID = target.UserID
+		}
+		if target.ID == 0 {
+			return nil
+		}
 		c.Set("auditTarget", strconv.FormatUint(uint64(target.ID), 10))
 	}
 	return nil

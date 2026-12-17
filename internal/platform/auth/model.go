@@ -34,11 +34,12 @@ func (User) TableName() string { return "users" }
 
 type Role struct {
 	domain.Record
-	TenantID    uint   `gorm:"not null;uniqueIndex:idx_role_code" json:"tenantId"`
-	Code        string `gorm:"size:64;not null;uniqueIndex:idx_role_code" json:"code"`
-	Name        string `gorm:"size:128;not null" json:"name"`
-	Description string `gorm:"size:255" json:"description"`
-	BuiltIn     bool   `json:"builtIn"`
+	TenantID     uint   `gorm:"not null;uniqueIndex:idx_role_code" json:"tenantId"`
+	Code         string `gorm:"size:64;not null;uniqueIndex:idx_role_code" json:"code"`
+	Name         string `gorm:"size:128;not null" json:"name"`
+	Description  string `gorm:"size:255" json:"description"`
+	BuiltIn      bool   `json:"builtIn"`
+	CustomGrants bool   `json:"-" gorm:"default:false"`
 }
 
 func (Role) TableName() string { return "roles" }

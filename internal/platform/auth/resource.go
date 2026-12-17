@@ -65,7 +65,7 @@ func (s *Resource) CreateUser(ctx context.Context, req *UserCreateRequest) (resp
 	if err != nil {
 		return response.Response[UserView]{}, err
 	}
-	view, err := s.createUser(ctx, scope.TenantID, *req)
+	view, err := manage(s, ctx, scope, "user:create", func(tx *Resource) (*UserView, error) { return tx.createUser(ctx, scope.TenantID, *req) })
 	if err != nil {
 		return response.Response[UserView]{}, err
 	}
@@ -80,7 +80,7 @@ func (s *Resource) UpdateUser(ctx context.Context, req *UserUpdateRequest) (resp
 	if err != nil {
 		return response.Response[UserView]{}, err
 	}
-	view, err := s.updateUser(ctx, scope.UserID, scope.TenantID, *req)
+	view, err := manage(s, ctx, scope, "user:update", func(tx *Resource) (*UserView, error) { return tx.updateUser(ctx, scope.UserID, scope.TenantID, *req) })
 	if err != nil {
 		return response.Response[UserView]{}, err
 	}
@@ -95,7 +95,9 @@ func (s *Resource) DeleteUser(ctx context.Context, req *UserDeleteRequest) (resp
 	if err != nil {
 		return response.Response[Deleted]{}, err
 	}
-	if err := s.deleteUser(ctx, scope.UserID, scope.TenantID, req.ID); err != nil {
+	if _, err := manage(s, ctx, scope, "user:delete", func(tx *Resource) (*Deleted, error) {
+		return nil, tx.deleteUser(ctx, scope.UserID, scope.TenantID, req.ID)
+	}); err != nil {
 		return response.Response[Deleted]{}, err
 	}
 	return response.Success(Deleted{ID: req.ID}), nil
@@ -124,7 +126,7 @@ func (s *Resource) AssignRoles(ctx context.Context, req *UserAssignRoleRequest) 
 	if err != nil {
 		return response.Response[UserView]{}, err
 	}
-	view, err := s.assignRoles(ctx, scope.TenantID, *req)
+	view, err := manage(s, ctx, scope, "user:assignRole", func(tx *Resource) (*UserView, error) { return tx.assignRoles(ctx, scope.TenantID, *req) })
 	if err != nil {
 		return response.Response[UserView]{}, err
 	}
@@ -139,7 +141,7 @@ func (s *Resource) CreateRole(ctx context.Context, req *RoleCreateRequest) (resp
 	if err != nil {
 		return response.Response[RoleView]{}, err
 	}
-	view, err := s.createRole(ctx, scope.TenantID, *req)
+	view, err := manage(s, ctx, scope, "role:create", func(tx *Resource) (*RoleView, error) { return tx.createRole(ctx, scope.TenantID, *req) })
 	if err != nil {
 		return response.Response[RoleView]{}, err
 	}
@@ -154,7 +156,7 @@ func (s *Resource) UpdateRole(ctx context.Context, req *RoleUpdateRequest) (resp
 	if err != nil {
 		return response.Response[RoleView]{}, err
 	}
-	view, err := s.updateRole(ctx, scope.TenantID, *req)
+	view, err := manage(s, ctx, scope, "role:update", func(tx *Resource) (*RoleView, error) { return tx.updateRole(ctx, scope.TenantID, *req) })
 	if err != nil {
 		return response.Response[RoleView]{}, err
 	}
@@ -199,7 +201,7 @@ func (s *Resource) Grant(ctx context.Context, req *RoleGrantRequest) (response.R
 	if err != nil {
 		return response.Response[RoleView]{}, err
 	}
-	view, err := s.grant(ctx, scope.TenantID, *req)
+	view, err := manage(s, ctx, scope, "role:grant", func(tx *Resource) (*RoleView, error) { return tx.grant(ctx, scope.TenantID, *req) })
 	if err != nil {
 		return response.Response[RoleView]{}, err
 	}

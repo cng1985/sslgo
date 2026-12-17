@@ -119,6 +119,7 @@ func RegisterRouter(r routing.Router, c *Controller, mw *middleware.Auth) {
 			{Name: "description", Type: "string", Required: false, Description: "说明"},
 		},
 	}, c.UpdateRole)
+	r.Protected(routing.Meta{Resource: "role", Action: "delete", Path: "/role/delete", Summary: "删除未使用的自定义角色", Fields: []routing.Field{{Name: "id", Type: "number", Required: true, Description: "角色编号"}}}, routing.Action(c.svc.DeleteRole))
 
 	r.Protected(routing.Meta{
 		Resource: "role", Action: "list", Path: "/role/list",

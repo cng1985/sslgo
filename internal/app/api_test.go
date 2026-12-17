@@ -382,6 +382,7 @@ func TestPlatformFlow(t *testing.T) {
 	otherToken := otherLogin["token"].(string)
 	verifyMonitoringAndLogs(t, base, token, viewerLogin["token"].(string), otherToken)
 	verifyOperations(t, db, base, token, viewerLogin["token"].(string), otherToken, cert["jobId"], nginx["id"], nginxBin)
+	t.Run("RBAC", func(t *testing.T) { checkRBAC(t, base, token, viewerLogin["token"].(string), otherToken) })
 	otherList := mustPost(t, base, "/api/v1/certificate/list", otherToken, map[string]any{"page": 1, "size": 20}, 200)
 	if otherList["total"].(float64) != 0 {
 		t.Fatalf("租户隔离失败: %v", otherList)

@@ -197,6 +197,10 @@ async function issue(row) {
 }
 
 async function finishTask(id) {
+  if (!auth.can('task:detail')) {
+    ElMessage.success('已提交任务 #' + id)
+    return load()
+  }
   ElMessage.info('任务已开始')
   const task = await poll(id)
   if (task.status === 'failed') {

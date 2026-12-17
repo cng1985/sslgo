@@ -129,6 +129,7 @@ func (r *Repository) RolesOfUser(ctx context.Context, userID uint) ([]Role, erro
 		Table("roles").
 		Select("roles.*").
 		Joins("join user_roles on user_roles.role_id = roles.id").
+		Joins("join users on users.id=user_roles.user_id AND users.tenant_id=roles.tenant_id").
 		Where("user_roles.user_id = ?", userID).
 		Order("roles.id asc").
 		Scan(&rows).Error
@@ -154,7 +155,7 @@ func (r *Repository) CountAdminUsers(ctx context.Context, tenantID, exceptUserID
 		Table("users").
 		Joins("join user_roles on user_roles.user_id = users.id").
 		Joins("join roles on roles.id = user_roles.role_id").
-		Where("users.tenant_id = ? AND roles.code = ? AND users.status = ?", tenantID, RoleAdmin, StatusActive)
+		Where("roles.tenant_id=users.tenant_id AND users.tenant_id = ? AND roles.code = ? AND users.status = ?", tenantID, RoleAdmin, StatusActive)
 	if exceptUserID > 0 {
 		q = q.Where("users.id <> ?", exceptUserID)
 	}
@@ -192,6 +193,9 @@ func (r *Repository) PermissionsOfRole(ctx context.Context, roleID uint) ([]Perm
 
 func (r *Repository) ReplaceRolePermissions(ctx context.Context, roleID uint, permissionIDs []uint) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&Role{}).Where("id=?", roleID).Update("custom_grants", true).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("role_id = ?", roleID).Delete(&RolePermission{}).Error; err != nil {
 			return err
 		}
@@ -217,6 +221,7 @@ func (r *Repository) PermissionKeys(ctx context.Context, userID uint) (map[strin
 		Joins("join roles on roles.id = user_roles.role_id").
 		Joins("left join role_permissions on role_permissions.role_id = roles.id").
 		Joins("left join permissions on permissions.id = role_permissions.permission_id").
+		Joins("join users on users.id=user_roles.user_id AND users.tenant_id=roles.tenant_id").
 		Where("user_roles.user_id = ?", userID).
 		Scan(&rows).Error
 	if err != nil {
@@ -233,4 +238,23 @@ func (r *Repository) PermissionKeys(ctx context.Context, userID uint) (map[strin
 		}
 	}
 	return set, admin, nil
+}
+
+func (r *Repository) transaction(ctx context.Context, fn func(*Repository) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return fn(NewRepository(tx)) })
+}
+
+func (r *Repository) deleteRole(ctx context.Context, tenantID, id uint) error {
+	db := r.db.WithContext(ctx)
+	var count int64
+	if err := db.Model(&UserRole{}).Where("role_id=?", id).Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return apperror.New(409, "角色已分配给用户，请先解除分配")
+	}
+	if err := db.Where("role_id=?", id).Delete(&RolePermission{}).Error; err != nil {
+		return err
+	}
+	return db.Where("tenant_id=? AND id=?", tenantID, id).Delete(&Role{}).Error
 }

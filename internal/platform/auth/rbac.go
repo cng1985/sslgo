@@ -25,6 +25,7 @@ func PermissionCatalog() []Permission {
 		{"user", "assignRole", "分配用户角色"},
 		{"role", "list", "查看角色"},
 		{"role", "create", "创建角色"},
+		{"role", "delete", "删除未分配的自定义角色"},
 		{"role", "update", "更新角色"},
 		{"role", "detail", "查看角色详情"},
 		{"role", "grant", "授予角色权限"},
