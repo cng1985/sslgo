@@ -71,8 +71,10 @@ type RolePermission struct {
 func (RolePermission) TableName() string { return "role_permissions" }
 
 type LoginRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	IP        string `json:"-"`
+	UserAgent string `json:"-"`
+	Username  string `json:"username"`
+	Password  string `json:"password"`
 }
 
 type ChangePasswordRequest struct {

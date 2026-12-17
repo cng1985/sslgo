@@ -10,6 +10,7 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"sslplatform/internal/platform/database"
 
 	"sslplatform/internal/modules/acme"
 	"sslplatform/internal/platform/config"
@@ -160,6 +161,9 @@ func newDatasourceService(t *testing.T, register func(context.Context, acme.Regi
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "ds.db")), &gorm.Config{})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.InstallKey(db, filepath.Join(t.TempDir(), "test.key")); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(&DataSource{}); err != nil {

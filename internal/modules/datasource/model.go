@@ -61,6 +61,7 @@ type NginxConfig struct {
 	CertDir        string `json:"certDir"`
 	SnippetDir     string `json:"snippetDir,omitempty"`
 	TestBefore     bool   `json:"testBefore"`
+	VerifyHost     string `json:"verifyHost,omitempty"`
 	DryRun         bool   `json:"dryRun"`
 }
 

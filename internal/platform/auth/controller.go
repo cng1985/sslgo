@@ -18,6 +18,17 @@ func NewController(svc *Resource) *Controller {
 }
 
 func RegisterRouter(r routing.Router, c *Controller, mw *middleware.Auth) {
+	r.Protected(routing.Meta{
+		Resource: "loginLog", Action: "list", Path: "/loginLog/list", Summary: "按账号、登录结果和时间查询本租户登录日志",
+		Fields: []routing.Field{
+			{Name: "username", Type: "string", Description: "用户名关键词"},
+			{Name: "success", Type: "boolean", Description: "登录是否成功"},
+			{Name: "from", Type: "string", Description: "开始时间，RFC3339，包含"},
+			{Name: "until", Type: "string", Description: "结束时间，RFC3339，不含"},
+			{Name: "page", Type: "number", Description: "页码"},
+			{Name: "size", Type: "number", Description: "每页条数"},
+		},
+	}, c.LoginLogs)
 	r.Public(routing.Meta{
 		Resource: "auth", Action: "login", Path: "/auth/login",
 		Summary: "使用用户名和密码登录，返回 JWT。租户由账号归属决定",
@@ -145,6 +156,8 @@ func (c *Controller) Login(ctx *gin.Context) {
 		response.HandleError(ctx, err)
 		return
 	}
+	req.IP = ctx.ClientIP()
+	req.UserAgent = ctx.Request.UserAgent()
 	result, err := c.svc.Login(ctx.Request.Context(), &req)
 	if err != nil {
 		response.HandleError(ctx, err)

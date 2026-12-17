@@ -71,7 +71,7 @@ const stats = [
   { key: 'failed', label: '失败证书', icon: Warning, color: '#f85c70' }
 ]
 const shortcuts = computed(() => pages.filter(page =>
-  ['/certificates', '/datasources', '/pipelines', '/tasks', '/schedules'].includes(page.path) && auth.can(page.perm)
+  ['/certificates', '/monitors', '/datasources', '/pipelines', '/tasks', '/schedules'].includes(page.path) && auth.can(page.perm)
 ))
 const summary = ref(null)
 const loading = ref(false)

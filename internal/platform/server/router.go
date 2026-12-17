@@ -1,7 +1,9 @@
 package server
 
 import (
+	"gorm.io/gorm"
 	"net/http"
+	"sslplatform/internal/platform/activity"
 	"strings"
 	"sync"
 
@@ -34,6 +36,7 @@ func (e *Endpoint) Get() string {
 
 // Registrar 把模块路由注册为 POST，并记录接口目录。
 type Registrar struct {
+	db     *gorm.DB
 	engine *gin.Engine
 	v1     *gin.RouterGroup
 	authn  gin.HandlerFunc
@@ -66,8 +69,8 @@ func NewEngine(cfg *config.Config) *gin.Engine {
 	return engine
 }
 
-func NewRegistrar(engine *gin.Engine, mw *middleware.Auth) *Registrar {
-	return &Registrar{
+func NewRegistrar(engine *gin.Engine, mw *middleware.Auth, db *gorm.DB) *Registrar {
+	return &Registrar{db: db,
 		engine: engine,
 		v1:     engine.Group("/api/v1"),
 		authn:  mw.Authenticate(),
@@ -82,12 +85,12 @@ func (r *Registrar) Public(meta routing.Meta, handlers ...gin.HandlerFunc) {
 }
 
 func (r *Registrar) Login(meta routing.Meta, handlers ...gin.HandlerFunc) {
-	all := append([]gin.HandlerFunc{r.authn}, handlers...)
+	all := append([]gin.HandlerFunc{r.authn, activity.Audit(r.db, meta)}, handlers...)
 	r.mount("login", meta, all...)
 }
 
 func (r *Registrar) Protected(meta routing.Meta, handlers ...gin.HandlerFunc) {
-	all := append([]gin.HandlerFunc{r.authn, r.authz(meta.Resource, meta.Action)}, handlers...)
+	all := append([]gin.HandlerFunc{r.authn, activity.Audit(r.db, meta), r.authz(meta.Resource, meta.Action)}, handlers...)
 	r.mount("rbac", meta, all...)
 }
 

@@ -56,7 +56,7 @@ func TestStartupLogFormat(t *testing.T) {
 		"version=1.0.0",
 		"addr=127.0.0.1:0",
 		"database=" + filepath.Join(dir, "app.db"),
-		`level=WARN msg="正在使用默认管理员密码 Admin@123456，请尽快在系统配置中修改，或通过环境变量 SSL_ADMIN_PASSWORD 设置"`,
+		`level=WARN msg="正在使用默认管理员密码，请尽快在系统配置中修改，或通过环境变量 SSL_ADMIN_PASSWORD 设置"`,
 		`level=WARN msg="正在使用默认 JWT 密钥，请尽快修改，或通过环境变量 SSL_JWT_SECRET 设置"`,
 		"level=INFO msg=调度器已启动",
 		`level=INFO msg="HTTP 服务已启动"`,

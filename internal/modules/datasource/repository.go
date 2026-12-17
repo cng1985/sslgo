@@ -74,3 +74,15 @@ func (r *Repository) Delete(ctx context.Context, tenantID, id uint) error {
 	}
 	return nil
 }
+
+func (c *DataSource) BeforeSave(tx *gorm.DB) error {
+	return database.Seal(tx, c.TenantID, "datasource", &c.ConfigJSON)
+}
+
+func (c *DataSource) AfterSave(tx *gorm.DB) error {
+	return database.Unseal(tx, c.TenantID, "datasource", &c.ConfigJSON)
+}
+
+func (c *DataSource) AfterFind(tx *gorm.DB) error {
+	return database.Unseal(tx, c.TenantID, "datasource", &c.ConfigJSON)
+}

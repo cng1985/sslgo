@@ -105,6 +105,7 @@
             <p class="hint">部署只按域名覆盖此目录中的证书和私钥，例如 nbsaas.com.pem 与 nbsaas.com.key，然后重启 Nginx。不会修改 Nginx 配置文件。</p>
           </el-form-item>
           <el-checkbox v-model="form.testBefore">重启前执行 nginx -t</el-checkbox>
+          <el-form-item label="验证域名"><el-input v-model.trim="form.verifyHost" placeholder="可选，重载后通过本机 443 验证域名和证书" /></el-form-item>
           <el-checkbox v-model="form.dryRun">演练模式，只写文件不重启</el-checkbox>
         </template>
       </el-form>
@@ -139,7 +140,7 @@ function blank() {
     dnsProvider: '', dns: {},
     nginxBin: '/usr/sbin/nginx', serviceManager: 'systemd', serviceName: 'nginx', action: 'restart',
     webroot: '/var/www/acme', certDir: '/usr/local/nginx/conf/certs',
-    testBefore: true, dryRun: false
+    testBefore: true, dryRun: false, verifyHost: ''
   }
 }
 
@@ -198,7 +199,7 @@ async function create() {
     : {
         nginxBin: form.nginxBin, serviceManager: form.serviceManager, serviceName: form.serviceName,
         action: form.action, webroot: form.webroot, certDir: form.certDir,
-        testBefore: form.testBefore, dryRun: form.dryRun
+        testBefore: form.testBefore, dryRun: form.dryRun, verifyHost: form.verifyHost
       }
   const registering = form.type === 'acme' && form.registerNow
   await http.post('/datasource/create', { name: form.name, type: form.type, config }, {

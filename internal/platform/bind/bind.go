@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -24,6 +25,12 @@ func JSON(c *gin.Context, dst any) error {
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
 		return apperror.New(400, "请求 JSON 无效")
+	}
+	var target struct {
+		ID uint `json:"id"`
+	}
+	if json.Unmarshal(raw, &target) == nil && target.ID != 0 {
+		c.Set("auditTarget", strconv.FormatUint(uint64(target.ID), 10))
 	}
 	return nil
 }

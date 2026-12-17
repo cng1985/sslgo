@@ -11,6 +11,9 @@ internal/platform                  配置、数据库、日志、认证、HTTP
 internal/modules/datasource        ACME 账户、DNS 与 Nginx 目标
 internal/modules/acme              ACME 注册与 DNS-01 适配
 internal/modules/certificate       证书、流水线和仪表盘
+internal/modules/monitor           公网 HTTPS 证书检查与到期提醒
+internal/modules/notify            企业微信、钉钉、Webhook 和邮件通知
+internal/modules/remote            SSH 服务器管理与远程 Nginx 部署
 internal/modules/task              签发任务
 internal/modules/schedule          Cron 续期
 internal/modules/query             白名单通用查询
@@ -35,10 +38,98 @@ SQLite 文件默认是 `data/sslplatform.db`，权限 `0600`。启动时自动�
 | certificates, etl_jobs | 证书申请和签发流水线 |
 | tasks | 每次执行的阶段和结果 |
 | schedules | 续期计划 |
+| monitors | HTTPS 监控配置和最近一次检查结果 |
+| channels, deliveries | 通知渠道及待投递事件 |
+| versions | 证书历史版本和加密私钥 |
+| remote_servers | 远程站点、SSH 指纹和加密密钥 |
+| entries | 操作审计和通知发送结果 |
+| login_logs | 按租户隔离的账号登录记录 |
 
-私钥不放进列表、详情和通用查询。单独申请时，证书私钥保存在证书记录里，只能通过下载接口取出；部署后会按域名覆盖 Nginx 证书目录里的 `域名.key`，例如 `/usr/local/nginx/conf/certs/nbsaas.com.key`。账户私钥留在数据源配置中。
+证书私钥不会出现在列表、详情和通用查询中。下载和部署会使用解密后的私钥。Nginx 证书目录中按域名写入权限为 `0600` 的私钥文件。
 
 首次启动会创建租户 `default`、角色 `admin` / `operator` / `viewer`，以及管理员。默认账号 `admin`，密码来自 `SSL_ADMIN_PASSWORD`，未设置时是 `Admin@123456`。请立刻修改。
+
+## HTTPS 监控
+
+在「证书管理 → HTTPS 监控」添加你管理的完整公网域名，例如 `www.example.com`。不需要先在平台签发证书。管理员和运维可以配置、暂停、删除和立即检查，查看者只能读取结果。删除监控不会删除证书。
+
+- 启用后进入待检查队列。服务启动时和运行中每 15 秒调度到期项，每轮最多 20 项，最多同时检查 4 项。默认每 60 分钟检查一次，可设 5–1440 分钟。
+- 服务需要 DNS 解析、出站 TCP 443 和可信系统根证书。拒绝 IP、通配符、内网及特殊地址。使用域名进行 SNI 和证书验证，仅建立 TLS 1.2 及以上连接，不发送 HTTP 请求。多个地址取首个完成握手的站点证书。
+- 监控页面显示最近结果。默认提前 30 天标记即将到期，可设 1–365 天。检查失败时查看失败原因。可通过通知渠道发送提醒。检查不会触发续期或部署。总览原有的证书到期提醒仍统计平台管理的证书。
+
+## 通知渠道
+
+1. 管理员进入「系统管理 → 通知渠道」，新增一个或多个渠道。自定义角色需要 `notification:manage` 权限，此权限允许修改通知目标和发送测试消息。
+2. 保存后点击「测试」并确认。即使渠道已停用，手动测试也会向保存的目标发送一条真实消息。点击「刷新」查看最近投递结果。
+3. 在「证书管理 → HTTPS 监控」启用监控。初次正常不发通知。首次发现即将到期、已过期、检查失败，异常状态变化，以及异常恢复正常时，系统向当前租户已启用的渠道发送消息。通知渠道不会补发配置前的事件。登录日志不参与通知。
+
+| 类型 | 配置 |
+| --- | --- |
+| 企业微信 | 群机器人完整 HTTPS Webhook 地址，保留 `key` 参数。 |
+| 钉钉 | 自定义机器人 HTTPS 地址，保留 `access_token`。支持 HMAC-SHA256 加签，使用关键词校验时添加“证枢”。 |
+| 自定义 Webhook | 使用公网域名的 HTTPS 443 地址。接收 JSON POST，返回 2xx 表示成功，不跟随重定向。 |
+| 邮件 | 公网 SMTP 域名、账号、密码或授权码、发件邮箱和最多 20 个英文逗号分隔的收件邮箱。使用 465 隐式 TLS 或 587 STARTTLS，服务端需支持 AUTH PLAIN。 |
+
+自定义 Webhook 请求体示例
+
+```json
+{"host":"www.example.com","status":"warning","message":"","notAfter":"2027-01-15T00:00:00Z","checkedAt":"2027-01-01T00:00:00Z"}
+```
+
+状态值为 `warning`、`expired`、`error`、`healthy`（恢复）或 `test`。时间使用 RFC 3339，无法取得证书时 `notAfter` 为空值。投递失败后分别等待 1 分钟、5 分钟重试，最多投递 3 次。新状态取代尚未发送的旧状态。接收端应能处理网络超时或进程重启产生的重复消息。
+
+**备份与迁移**　首次保存渠道时，在 SQLite 文件旁生成权限为 0600 的 `<数据库文件名>.notify-key`。完整 URL、加签密钥和邮件密码使用 AES-256-GCM 加密，页面不回显。请单独安全备份密钥，恢复数据库时把对应密钥放回相同的相对位置。丢失密钥后无法解密已有凭据。保留原连接时，编辑渠道可留空凭据。更改 SMTP 主机、端口或账号时需重新输入授权码。
+
+## 登录日志
+
+在「系统管理 → 登录日志」按用户名、结果、起止日期筛选本租户的账号登录记录。仅管理员默认拥有 `loginLog:list`。来源 IP 取自 Gin 的可信代理配置，客户端信息由浏览器提供。记录包含登录时间、账号、结果和分类原因，不保存密码及登录令牌。未知账号、无效请求及认证前被限流的请求无法归属到已认证的租户账号，不进入该列表。日志从升级后开始累积，当前无自动清理策略。
+
+## 自动续期、导入与版本
+
+- 新建 ACME 证书时开启自动续期，会同时创建流水线和每天 03:15 的计划，使用服务进程所在时区。调度器每 30 秒刷新。尚未签发的证书也可能在首次调度时申请。升级至 0004 时，为已有材料、已开启自动续期且有流水线的证书补建缺失计划。已有计划保持原样。
+- 在「自动化 → 定时调度」调整运行时间或暂停计划。调度任务在准备或签发阶段失败，约 5 分钟后首次重试，仍失败再等 30 分钟。关闭调度或已有更新任务会取消对应重试。部署失败后可直接部署刚签发的版本。
+- 在「证书列表 → 导入证书」上传 PEM 格式的站点证书、证书链和未加密私钥，也可以上传 PFX/P12 或单站点 ZIP。每个文件最多 2 MiB。证书必须在有效期内，带有 DNS 域名并匹配私钥。导入时会检查已提供的链，但只有部署后 TLS 验证才检查系统信任链。导入证书不通过 ACME 续期。
+- 「更新证书」要求域名列表与原导入版本一致。「版本」支持下载 Nginx 包、恢复同一证书的未过期版本。回滚只改变平台保存的当前版本，确认后另行部署。删除证书会一并删除其历史版本。
+
+## 操作审计和通知
+
+「系统管理 → 操作审计」记录当前租户已认证的管理操作、敏感下载和权限拒绝，包含操作人、接口、提交的对象编号、来源 IP、时间和结果。异步任务的审计成功表示请求已受理，最终结果查看「任务记录」。默认仅管理员可查看审计和发送记录，权限分别为 `audit:list` 和 `delivery:list`。
+
+申请、续期和部署任务失败时，向本租户启用的渠道投递 `issue_failed`、`renew_failed` 或 `deploy_failed` 事件。「发送记录」展示测试、首次发送和重试的结果，可按目标、渠道、事件和结果查询。队列和审计保存在 SQLite 中。
+
+## Nginx 验证与远程部署
+
+本机 Nginx 数据源可填写「验证域名」。正常写入并重载后，服务通过本机 `127.0.0.1:443` 发起 TLS 握手，用该域名发送 SNI，检查系统信任链、域名、有效期和实际叶证书。验证失败会恢复旧文件并尝试重新加载。演练模式跳过重载和验证。此检查覆盖目标机上的 Nginx，公网入口、CDN 和负载均衡后的证书可另外配置 HTTPS 监控。
+
+远程部署由管理员在「服务器管理」手动触发。仅将 `remote:manage` 授予可向外部服务器分发本租户私钥的人员。
+
+1. 目标机安装同一版本的二进制到 `/usr/local/bin/sslplatform`，确保部署账号可运行 `nginx -t`、`nginx -s reload` 和写入指定目录。事先配置 Nginx 使用 `站点域名.pem` 与 `站点域名.key`，并在本机 443 端口提供服务。
+2. 为每个站点使用专用 SSH 密钥。将下方示例中的域名、目录和公钥替换为实际值，在目标账号的 `authorized_keys` 中限制命令和转发。目录和程序路径由目标机管理员指定。
+
+```text
+restrict,command="/usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin SSL_RECEIVE_HOST=www.example.com SSL_RECEIVE_DIR=/etc/nginx/certs /usr/local/bin/sslplatform receive-nginx" ssh-ed25519 REPLACE_WITH_PUBLIC_KEY
+```
+
+3. 从目标机可信控制台通过 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` 等方式核对实际协商的主机指纹。在管理台填写公网 IP、SSH 端口、用户、站点、SHA256 主机指纹和专用私钥。更改连接参数需重新输入私钥。
+4. 「测试」仅验证 SSH 身份。选择「部署」后，证书与私钥通过 SSH 标准输入发送。接收端要求站点一致，强制检查 Nginx 配置并执行重载和 TLS 验证。仅收到成功回执且退出码为零才显示成功。连接中断时需到目标机核实实际结果。
+
+## 数据库加密、备份与恢复
+
+本版本按单实例 SQLite 运行。服务重启后会把未完成的任务标为中断，请勿让多个服务进程共用一个库。升级前停服并保存一致的数据库副本和密钥。首次升级会将证书私钥和数据源配置迁移为 AES-256-GCM 密文。历史版本私钥和 SSH 私钥也用此方式存储。旧备份和旧数据库日志可能包含明文，应按敏感数据保管。
+
+启动后生成当天快照，此后每小时检查，按服务本地日期保留最近 7 份。目录为 `<数据库路径>.backups`，文件名为 `sslgo-YYYY-MM-DD.db`。快照通过 SQLite 完整性检查后才会发布。备份错误写入服务日志。请另存异机副本，**单独安全保管对应的 .material-key 和启用通知后生成的 .notify-key**。数据库备份不含这些密钥、已部署的 Nginx 文件和服务配置。
+
+停服后执行离线恢复，使用新路径以便保留现有库。下例假设已将密钥从安全备份取回到受限目录。将日期、路径及密钥文件名替换为实际值。
+
+```sh
+bin/sslplatform restore-backup data/sslplatform.db.backups/sslgo-YYYY-MM-DD.db data/restored.db
+install -m 600 /secure/sslplatform.db.material-key data/restored.db.material-key
+# 备份中包含通知渠道时还需执行下一行
+install -m 600 /secure/sslplatform.db.notify-key data/restored.db.notify-key
+SSL_DATABASE_PATH="$PWD/data/restored.db" bin/sslplatform
+```
+
+恢复命令会拒绝损坏的快照或已存在的目标库。恢复启动时会继续运行计划和待发送通知，演练时应隔离外部网络。确认健康检查、证书、调度和通知渠道后，再将服务配置持久切换到恢复路径。
 
 ## 签发流水线
 
@@ -193,7 +284,10 @@ scripts\build-platforms.cmd -SkipWeb
 ## 测试
 
 ```sh
+go vet ./...
 go test ./...
+go test -race ./...
+(cd web && node --test src/*.test.js && npm run build)
 ```
 
 集成测试使用内存签发器替换真实 ACME，并检查证书文件、Nginx 重启参数、RBAC、租户隔离和 SPA。

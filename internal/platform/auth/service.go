@@ -31,7 +31,7 @@ type claims struct {
 	jwt.RegisteredClaims
 }
 
-func (s *Resource) login(ctx context.Context, req LoginRequest) (*LoginView, error) {
+func (s *Resource) login(ctx context.Context, req LoginRequest) (view *LoginView, loginErr error) {
 	if req.Username == "" || req.Password == "" {
 		return nil, apperror.New(400, "请填写用户名和密码")
 	}
@@ -39,6 +39,7 @@ func (s *Resource) login(ctx context.Context, req LoginRequest) (*LoginView, err
 	if err != nil {
 		return nil, apperror.New(401, "用户名或密码错误")
 	}
+	defer func() { s.repo.recordLogin(ctx, user, req.IP, req.UserAgent, loginErr) }()
 	if user.Status != StatusActive {
 		return nil, apperror.New(403, "账号已停用")
 	}

@@ -380,6 +380,8 @@ func TestPlatformFlow(t *testing.T) {
 		"username": "other", "password": "Other@123456",
 	}, 200))
 	otherToken := otherLogin["token"].(string)
+	verifyMonitoringAndLogs(t, base, token, viewerLogin["token"].(string), otherToken)
+	verifyOperations(t, db, base, token, viewerLogin["token"].(string), otherToken, cert["jobId"], nginx["id"], nginxBin)
 	otherList := mustPost(t, base, "/api/v1/certificate/list", otherToken, map[string]any{"page": 1, "size": 20}, 200)
 	if otherList["total"].(float64) != 0 {
 		t.Fatalf("租户隔离失败: %v", otherList)
@@ -538,4 +540,60 @@ func readFile(t *testing.T, path string) string {
 func mustJSON(v any) string {
 	raw, _ := json.Marshal(v)
 	return string(raw)
+}
+
+func verifyMonitoringAndLogs(t *testing.T, base, admin, viewer, other string) {
+	t.Helper()
+	post := func(path, token string, body map[string]any, code int) map[string]any {
+		return mustPost(t, base, "/api/v1/"+path, token, body, code)
+	}
+	post("auth/login", "", map[string]any{"username": "admin", "password": "wrong-secret", "ip": "spoofed"}, 401)
+	post("notification/list", viewer, map[string]any{}, 403)
+	post("notification/test", viewer, map[string]any{"id": 1}, 403)
+	channel := map[string]any{"kind": "custom", "name": "test", "url": "https://notify.example.com/not-for-display", "enabled": false}
+	post("notification/save", viewer, channel, 403)
+	saved := decodeData(t, post("notification/save", admin, channel, 200))
+	if strings.Contains(mustJSON(saved), "not-for-display") {
+		t.Fatal("通知地址不应回显")
+	}
+	id := map[string]any{"id": saved["id"]}
+	post("notification/test", other, id, 404)
+	post("notification/delete", other, id, 404)
+	post("notification/delete", admin, id, 200)
+	post("loginLog/list", viewer, map[string]any{}, 403)
+	logs := post("loginLog/list", admin, map[string]any{"username": "admin", "success": false}, 200)
+	if logs["total"] != float64(1) || strings.Contains(mustJSON(logs), "wrong-secret") || strings.Contains(mustJSON(logs), "spoofed") {
+		t.Fatalf("invalid audit log %v", logs)
+	}
+	otherLogs := post("loginLog/list", other, map[string]any{}, 200)
+	if otherLogs["total"] != float64(1) || otherLogs["data"].([]any)[0].(map[string]any)["username"] != "other" {
+		t.Fatalf("日志租户隔离失败 %v", otherLogs)
+	}
+	post("loginLog/list", admin, map[string]any{"until": "2024-01-01T00:00:00Z", "from": "2025-01-01T00:00:00Z"}, 400)
+	cfg := map[string]any{"host": "DEMO.example.com", "enabled": false, "intervalMinutes": 30, "warnDays": 14}
+	post("monitor/save", viewer, cfg, 403)
+	row := decodeData(t, post("monitor/save", admin, cfg, 200))
+	if row["host"] != "demo.example.com" || row["status"] != "disabled" {
+		t.Fatal(row)
+	}
+	post("monitor/save", admin, cfg, 409)
+	cfg["id"] = row["id"]
+	post("monitor/check", admin, cfg, 400)
+	post("monitor/check", viewer, cfg, 403)
+	post("monitor/save", other, cfg, 404)
+	post("monitor/delete", other, cfg, 404)
+	post("monitor/check", other, cfg, 404)
+	if post("monitor/list", other, map[string]any{}, 200)["total"] != float64(0) {
+		t.Fatal("跨租户监控泄露")
+	}
+	cfg["warnDays"] = 20
+	post("monitor/save", admin, cfg, 200)
+	list := post("monitor/list", viewer, map[string]any{"keyword": "demo", "status": "disabled"}, 200)
+	if list["total"] != float64(1) || list["data"].([]any)[0].(map[string]any)["warnDays"] != float64(20) {
+		t.Fatal(list)
+	}
+	post("monitor/delete", admin, cfg, 200)
+	post("monitor/delete", admin, cfg, 404)
+	cfg["host"] = "127.0.0.1"
+	post("monitor/save", admin, cfg, 400)
 }

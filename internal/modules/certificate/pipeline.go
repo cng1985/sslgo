@@ -266,6 +266,11 @@ func (s *Resource) transform(ctx context.Context, data *ETLContext) error {
 
 func (s *Resource) load(ctx context.Context, data *ETLContext) error {
 	data.enter("load")
+	// 在调用外部程序前保存签发结果，部署失败仍可直接重试部署。
+	setIssued(data.Input.Certificate, data, time.Now())
+	if err := s.repo.SaveCertificate(ctx, data.Input.Certificate); err != nil {
+		return err
+	}
 	deployed, err := s.deployer.Deploy(ctx, DeployRequest{
 		Nginx:         data.Input.NginxConfig,
 		CertificateID: data.Input.Certificate.ID,

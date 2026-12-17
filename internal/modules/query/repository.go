@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"sslplatform/internal/modules/datasource"
+	"sslplatform/internal/platform/database"
 	"sslplatform/internal/platform/domain"
 	"sslplatform/internal/platform/errors"
 )
@@ -90,6 +91,13 @@ func (r *Repository) query(ctx context.Context, tenantID uint, model string, pag
 		mapped := map[string]any{}
 		for key, value := range row {
 			mapped[camel(key)] = normalize(value)
+		}
+		if spec.Table == "datasources" {
+			raw, _ := mapped["configJson"].(string)
+			if err := database.Unseal(r.db, tenantID, "datasource", &raw); err != nil {
+				return nil, 0, 0, 0, err
+			}
+			mapped["configJson"] = raw
 		}
 		if spec.Sanitize != nil {
 			spec.Sanitize(mapped)

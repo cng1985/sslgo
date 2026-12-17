@@ -4,3 +4,5 @@
 *.db
 web/node_modules/
 .DS_Store
+*.notify-key
+*.material-key

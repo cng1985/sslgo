@@ -2,6 +2,8 @@ package task
 
 import (
 	"context"
+	"fmt"
+	"sslplatform/internal/modules/notify"
 	"sslplatform/internal/platform/database"
 	"time"
 
@@ -17,11 +19,34 @@ func NewRepository(db *gorm.DB) *Repository {
 }
 
 func (r *Repository) Create(ctx context.Context, item *Task) error {
-	return r.db.WithContext(ctx).Create(item).Error
+	return database.MapError(r.db.WithContext(ctx).Create(item).Error, "任务不存在")
 }
 
 func (r *Repository) Save(ctx context.Context, item *Task) error {
-	return r.db.WithContext(ctx).Save(item).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if item.Status == StatusFailed && item.Trigger == TriggerSchedule && item.Attempt < 2 && (item.Stage == "extract" || item.Stage == "transform") {
+			next := time.Now().Add([]time.Duration{5 * time.Minute, 30 * time.Minute}[item.Attempt])
+			item.RetryAt = &next
+		}
+		if err := tx.Save(item).Error; err != nil {
+			return err
+		}
+		if item.Status != StatusFailed {
+			return nil
+		}
+		event := "issue_failed"
+		if item.Trigger == TriggerSchedule {
+			event = "renew_failed"
+		}
+		if item.Stage == "load" || item.Stage == "verify" {
+			event = "deploy_failed"
+		}
+		var name string
+		if err := tx.Table("certificates").Where("tenant_id=? AND id=?", item.TenantID, item.CertificateID).Pluck("name", &name).Error; err != nil {
+			return err
+		}
+		return notify.Enqueue(tx, item.TenantID, 0, notify.Event{Status: event, Host: name, Message: fmt.Sprintf("任务 #%d 在 %s 阶段失败，请查看任务记录", item.ID, item.Stage), CheckedAt: time.Now()})
+	})
 }
 
 func (r *Repository) Get(ctx context.Context, tenantID, id uint) (*Task, error) {
@@ -91,4 +116,27 @@ func (r *Repository) CountSince(ctx context.Context, tenantID uint, status strin
 	var n int64
 	err := q.Count(&n).Error
 	return n, err
+}
+
+// 单进程 SQLite 服务重新启动后，失去执行者的任务不再阻塞同一证书。
+func RecoverInterrupted(db *gorm.DB) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var tasks []Task
+		if err := tx.Where("status IN ?", []string{StatusRunning, StatusPending}).Find(&tasks).Error; err != nil {
+			return err
+		}
+		for _, t := range tasks {
+			now := time.Now()
+			t.Status = StatusFailed
+			t.Error = "服务中断，请核对签发和部署结果"
+			t.FinishedAt = &now
+			if err := NewRepository(tx).Save(context.Background(), &t); err != nil {
+				return err
+			}
+		}
+		if err := tx.Exec("UPDATE certificates SET status='failed',last_error='服务中断，请核对签发结果' WHERE status='issuing'").Error; err != nil {
+			return err
+		}
+		return tx.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_active_task ON tasks(tenant_id,certificate_id) WHERE status IN ('pending','running')").Error
+	})
 }

@@ -44,23 +44,22 @@ func (s *Resource) createCertificate(ctx context.Context, tenantID uint, req Cer
 		return nil, err
 	}
 	item.Status = StatusDraft
-	if err := s.repo.CreateCertificate(ctx, item); err != nil {
-		return nil, err
-	}
-	job := &ETLJob{
-		TenantID: tenantID, Name: "签发-" + item.Name, CertificateID: item.ID,
-		Pipeline: PipelineIssue, Status: JobIdle, ConfigJSON: "{}",
-	}
-	if err := s.repo.CreateJob(ctx, job); err != nil {
+	job, err := s.repo.createWithJob(ctx, item)
+	if err != nil {
 		return nil, err
 	}
 	return s.view(ctx, item, job.ID)
 }
 
 func (s *Resource) updateCertificate(ctx context.Context, tenantID uint, req CertificateUpdateRequest) (*CertificateView, error) {
+	unlock := s.locks.lock(req.ID)
+	defer unlock()
 	current, err := s.repo.GetCertificate(ctx, tenantID, req.ID)
 	if err != nil {
 		return nil, err
+	}
+	if current.ChallengeType == "import" {
+		return nil, apperror.New(400, "请通过导入新版本更新证书")
 	}
 	if current.Status == StatusIssuing {
 		return nil, apperror.New(409, "证书正在签发，不能修改")
@@ -79,18 +78,20 @@ func (s *Resource) updateCertificate(ctx context.Context, tenantID uint, req Cer
 	current.RenewBeforeDays = item.RenewBeforeDays
 	current.AutoRenew = item.AutoRenew
 	current.AgreeTOS = item.AgreeTOS
-	if err := s.repo.SaveCertificate(ctx, current); err != nil {
-		return nil, err
-	}
 	job, _ := s.repo.JobByCertificate(ctx, tenantID, current.ID)
 	var jobID uint
 	if job != nil {
 		jobID = job.ID
 	}
+	if err := s.repo.saveSettings(ctx, current, jobID); err != nil {
+		return nil, err
+	}
 	return s.view(ctx, current, jobID)
 }
 
 func (s *Resource) deleteCertificate(ctx context.Context, tenantID, id uint) error {
+	unlock := s.locks.lock(id)
+	defer unlock()
 	running, err := s.tasks.HasRunning(ctx, tenantID, id)
 	if err != nil {
 		return err
@@ -126,6 +127,13 @@ func (s *Resource) download(ctx context.Context, tenantID uint, req CertificateD
 	item, err := s.repo.GetCertificate(ctx, tenantID, req.ID)
 	if err != nil {
 		return nil, err
+	}
+	if req.VersionID != 0 {
+		v, e := s.repo.version(ctx, item, req.VersionID)
+		if e != nil {
+			return nil, e
+		}
+		item.CertPEM, item.KeyPEM, item.IssuerPEM, item.NotAfter, item.DomainsJSON = v.CertPEM, v.KeyPEM, v.IssuerPEM, v.NotAfter, v.DomainsJSON
 	}
 	certPEM, keyPEM, issuerPEM, err := s.certificateMaterial(ctx, item)
 	if err != nil {
@@ -222,6 +230,8 @@ func (s *Resource) apply(ctx context.Context, tenantID, userID uint, req Certifi
 }
 
 func (s *Resource) deployExisting(ctx context.Context, tenantID, userID, id uint) (*task.View, error) {
+	unlock := s.locks.lock(id)
+	defer unlock()
 	cert, err := s.repo.GetCertificate(ctx, tenantID, id)
 	if err != nil {
 		return nil, err
@@ -365,6 +375,9 @@ func (s *Resource) execute(ctx context.Context, tenantID, userID uint, req JobEx
 	cert, err := s.repo.GetCertificate(ctx, tenantID, job.CertificateID)
 	if err != nil {
 		return nil, err
+	}
+	if cert.ChallengeType == "import" {
+		return nil, apperror.New(400, "导入证书不能通过 ACME 直接签发")
 	}
 	deploy, err := resolveDeploy(cert, req.Deploy)
 	if err != nil {
@@ -517,14 +530,7 @@ func (s *Resource) markSuccess(ctx context.Context, taskID uint, data *ETLContex
 		}
 		item.Status = task.StatusSkipped
 	} else {
-		cert.CertPEM = data.Target.CertPEM
-		cert.KeyPEM = data.Target.KeyPEM
-		cert.IssuerPEM = data.Target.IssuerPEM
-		cert.NotBefore = &data.Target.NotBefore
-		cert.NotAfter = &data.Target.NotAfter
-		cert.Fingerprint = data.Target.Fingerprint
-		cert.LastError = ""
-		cert.LastIssuedAt = &now
+		setIssued(cert, data, now)
 		if data.Result.Deployed {
 			cert.Status = StatusDeployed
 			cert.LastDeployedAt = &now
@@ -751,4 +757,16 @@ func (l *keyLock) lock(id uint) func() {
 	l.mu.Unlock()
 	m.Lock()
 	return m.Unlock
+}
+
+func setIssued(cert *Certificate, data *ETLContext, now time.Time) {
+	cert.CertPEM = data.Target.CertPEM
+	cert.KeyPEM = data.Target.KeyPEM
+	cert.IssuerPEM = data.Target.IssuerPEM
+	cert.NotBefore = &data.Target.NotBefore
+	cert.NotAfter = &data.Target.NotAfter
+	cert.Fingerprint = data.Target.Fingerprint
+	cert.LastError = ""
+	cert.LastIssuedAt = &now
+	cert.LastDeployedAt = nil
 }

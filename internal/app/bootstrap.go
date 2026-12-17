@@ -4,12 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"sslplatform/internal/modules/remote"
+	"sslplatform/internal/platform/activity"
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
 	"sslplatform/internal/modules/certificate"
 	"sslplatform/internal/modules/datasource"
+	"sslplatform/internal/modules/monitor"
+	"sslplatform/internal/modules/notify"
 	"sslplatform/internal/modules/schedule"
 	"sslplatform/internal/modules/task"
 	"sslplatform/internal/platform/auth"
@@ -17,26 +21,46 @@ import (
 	"sslplatform/internal/platform/database"
 )
 
-const schemaVersion = "0001"
+const schemaVersion = "0004"
 
 // Bootstrap 迁移表结构并幂等初始化权限和管理员。构造函数不负责这件事。
 func Bootstrap(db *gorm.DB, cfg *config.Config) (database.Ready, error) {
 	if err := database.AutoMigrate(db, []any{
-		&auth.Tenant{},
+		&auth.Tenant{}, &remote.Server{},
 		&auth.User{},
+		&auth.LoginLog{}, &activity.Entry{},
+		&monitor.Monitor{},
+		&notify.Channel{}, &notify.Delivery{},
 		&auth.Role{},
 		&auth.Permission{},
 		&auth.UserRole{},
 		&auth.RolePermission{},
 		&datasource.DataSource{},
-		&certificate.Certificate{},
+		&certificate.Certificate{}, &certificate.Version{},
 		&certificate.ETLJob{},
 		&task.Task{},
 		&schedule.Schedule{},
 	}); err != nil {
 		return database.Ready{}, err
 	}
-	if err := database.MarkSchema(db, schemaVersion); err != nil {
+	if err := database.EncryptLegacy(db); err != nil {
+		return database.Ready{}, err
+	}
+	var applied int64
+	if err := db.Table("schema_migrations").Where("version=?", schemaVersion).Count(&applied).Error; err != nil {
+		return database.Ready{}, err
+	}
+	if applied == 0 {
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			if err := certificate.MigrateVersions(tx); err != nil {
+				return err
+			}
+			return database.MarkSchema(tx, schemaVersion)
+		}); err != nil {
+			return database.Ready{}, err
+		}
+	}
+	if err := task.RecoverInterrupted(db); err != nil {
 		return database.Ready{}, err
 	}
 	slog.Info("数据库迁移完成")

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sslplatform/internal/modules/remote"
 
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxevent"
@@ -20,6 +21,28 @@ func Run() {
 		fmt.Println(appinfo.Version)
 		return
 	}
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "restore-backup":
+			if len(os.Args) != 4 {
+				fmt.Fprintln(os.Stderr, "restore-backup SOURCE NEW_DATABASE")
+				os.Exit(2)
+			}
+			if err := database.Restore(os.Args[2], os.Args[3]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			fmt.Println("数据库已恢复，请在启动前单独恢复匹配的密钥")
+			return
+		case "receive-nginx":
+			if err := remote.Receive(os.Stdin, os.Getenv("SSL_RECEIVE_HOST"), os.Getenv("SSL_RECEIVE_DIR")); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			fmt.Println(remote.Receipt)
+			return
+		}
+	}
 	logging.Setup(nil)
 	fx.New(
 		Module,
@@ -34,7 +57,7 @@ func announce(cfg *config.Config, _ database.Ready) {
 		"database", cfg.Database.Path,
 	)
 	if cfg.UsingDefaultPassword() {
-		slog.Warn("正在使用默认管理员密码 " + cfg.Seed.AdminPassword + "，请尽快在系统配置中修改，或通过环境变量 SSL_ADMIN_PASSWORD 设置")
+		slog.Warn("正在使用默认管理员密码，请尽快在系统配置中修改，或通过环境变量 SSL_ADMIN_PASSWORD 设置")
 	}
 	if cfg.UsingDefaultSecret() {
 		slog.Warn("正在使用默认 JWT 密钥，请尽快修改，或通过环境变量 SSL_JWT_SECRET 设置")

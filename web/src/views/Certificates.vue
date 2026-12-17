@@ -5,7 +5,8 @@
         <h1>证书列表</h1>
         <p>可单独申请证书，也可同时部署。部署会替换证书和私钥并重启 Nginx，保留原有配置。</p>
       </div>
-      <el-button v-if="auth.can('certificate:create')" type="primary" @click="openCreate">新建证书</el-button>
+      <div><el-button v-if="auth.can('certificate:import')" @click="importer.show()">导入证书</el-button>
+      <el-button v-if="auth.can('certificate:create')" type="primary" @click="openCreate">新建证书</el-button></div>
     </div>
     <div class="panel">
       <div class="toolbar">
@@ -15,25 +16,17 @@
         </el-select>
         <el-button @click="load">查询</el-button>
       </div>
-      <el-table :data="rows" v-loading="loading">
-        <el-table-column prop="name" label="名称" min-width="140" />
-        <el-table-column label="域名" min-width="200">
-          <template #default="{ row }"><span class="mono">{{ row.domains.join(' ') }}</span></template>
-        </el-table-column>
-        <el-table-column label="到期" min-width="210">
-          <template #default="{ row }">
-            <div>{{ fmt(row.notAfter) }}</div>
-            <div v-if="row.notAfter" class="expire" :class="expireClass(row)">{{ remainText(row.daysRemaining, row.notAfter) }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="110">
-          <template #default="{ row }"><el-tag :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag></template>
-        </el-table-column>
-        <el-table-column label="操作" width="460">
-          <template #default="{ row }">
-            <el-button v-if="auth.can('certificate:apply')" link type="primary" @click="apply(row)">申请</el-button>
-            <el-button v-if="auth.can('certificate:issue') && row.nginxDataSourceId" link type="primary" @click="issue(row)">签发并部署</el-button>
-            <el-button v-if="canDeploy(row)" link @click="deploy(row)">{{ row.status === 'deployed' ? '重启 Nginx' : '部署' }}</el-button>
+      <RecordTable :rows="rows" :loading="loading" :columns="columns" empty-text="暂无匹配的证书">
+        <template #domains="{ row }"><span class="mono">{{ row.domains.join(' ') }}</span></template>
+        <template #notAfter="{ row }">
+          <div>{{ fmt(row.notAfter) }}</div>
+          <div v-if="row.notAfter" class="expire" :class="expireClass(row)">{{ remainText(row.daysRemaining, row.notAfter) }}</div>
+        </template>
+        <template #status="{ row }"><el-tag :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag></template>
+        <template #actions="{ row }">
+            <el-button v-if="row.challengeType !== 'import' && auth.can('certificate:apply')" link type="primary" @click="apply(row)">申请</el-button>
+            <el-button v-if="row.challengeType !== 'import' && auth.can('certificate:issue') && row.nginxDataSourceId" link type="primary" @click="issue(row)">签发并部署</el-button>
+            <el-button v-if="canDeploy(row)" link @click="deploy(row)">{{ row.status === 'deployed' ? '重新部署' : '部署' }}</el-button>
             <el-dropdown v-if="canDownload(row)" trigger="click" @command="(format) => download(row, format)">
               <el-button link type="primary">下载</el-button>
               <template #dropdown>
@@ -44,15 +37,29 @@
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
+            <el-button v-if="row.challengeType==='import' && auth.can('certificate:import')" link type="primary" @click="importer.show(row.id)">更新证书</el-button>
+            <el-button v-if="row.lastIssuedAt && auth.can('certificate:versions')" link type="primary" @click="history(row)">版本</el-button>
             <el-button v-if="auth.can('certificate:delete')" link type="danger" @click="remove(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+        </template>
+      </RecordTable>
       <div class="pager">
         <el-pagination background layout="total, prev, pager, next" :total="total" :page-size="size" :current-page="page" @current-change="onPage" />
       </div>
     </div>
 
+    <CertificateImport ref="importer" :sources="nginxSources" @saved="onPage(1)" />
+    <el-dialog v-model="versionsOpen" title="证书版本" width="min(720px,94vw)">
+      <RecordTable :rows="versions" :columns="versionColumns" empty-text="暂无历史版本">
+        <template #createdAt="{ row }">{{ fmt(row.createdAt) }}</template>
+        <template #notAfter="{ row }">{{ fmt(row.notAfter) }}</template>
+        <template #fingerprint="{ row }"><small class="mono">{{ row.fingerprint }}</small></template>
+        <template #actions="{ row }">
+          <el-tag v-if="selected.fingerprint === row.fingerprint">当前版本</el-tag>
+          <el-button v-else-if="auth.can('certificate:rollback')" link type="primary" :disabled="Date.parse(row.notAfter)<=Date.now()" @click="rollback(row)">回滚</el-button>
+          <el-button v-if="canDownload(selected)" link @click="download(selected,'nginx',row.id)">下载</el-button>
+        </template>
+      </RecordTable>
+    </el-dialog>
     <el-dialog v-model="open" title="新建证书" width="560px">
       <el-form label-position="top">
         <el-form-item label="名称"><el-input v-model="form.name" /></el-form-item>
@@ -82,7 +89,7 @@
           </el-radio-group>
         </el-form-item>
         <el-form-item label="到期前续期天数"><el-input-number v-model="form.renewBeforeDays" :min="1" :max="60" /></el-form-item>
-        <el-checkbox v-model="form.autoRenew">允许调度自动续期</el-checkbox>
+        <el-checkbox v-model="form.autoRenew">自动创建续期计划（每天 03:15 检查）</el-checkbox>
         <el-checkbox v-model="form.agreeTos">同意 ACME 服务条款</el-checkbox>
       </el-form>
       <template #footer>
@@ -96,6 +103,8 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import RecordTable from '../components/RecordTable.vue'
+import CertificateImport from '../components/CertificateImport.vue'
 import http from '../api/http'
 import { useAuthStore } from '../stores/auth'
 import { fmt, remainText, statusText, statusType } from '../utils'
@@ -209,7 +218,34 @@ function expireClass(row) {
   return 'ok'
 }
 
-async function download(row, format) {
+const columns = [
+  { key: 'name', label: '名称' }, { key: 'domains', label: '域名' }, { key: 'notAfter', label: '到期' },
+  { key: 'status', label: '状态' }, { key: 'actions', label: '操作' }
+]
+const versionColumns = [
+  { key: 'createdAt', label: '入库时间' }, { key: 'notAfter', label: '到期时间' },
+  { key: 'fingerprint', label: 'SHA-256 指纹' }, { key: 'actions', label: '操作' }
+]
+const importer = ref(null)
+const versionsOpen = ref(false)
+const selected = ref({})
+const versions = ref([])
+async function history(row) {
+  const body = await http.post('/certificate/versions', { id: row.id })
+  selected.value = row
+  versions.value = body.data || []
+  versionsOpen.value = true
+}
+async function rollback(row) {
+  const ok = await ElMessageBox.confirm('将恢复选中的证书和私钥。线上生效需要另行部署。', '确认回滚', { type: 'warning' }).catch(() => false)
+  if (!ok) return
+  await http.post('/certificate/rollback', { id: selected.value.id, versionId: row.id })
+  versionsOpen.value = false
+  ElMessage.success('已恢复证书版本')
+  await load()
+}
+
+async function download(row, format, versionId) {
   let password = ''
   if (format === 'iis') {
     try {
@@ -229,7 +265,7 @@ async function download(row, format) {
       return
     }
   }
-  const body = await http.post('/certificate/download', { id: row.id, format, password })
+  const body = await http.post('/certificate/download', { id: row.id, format, password, versionId })
   const data = body.data
   const bin = atob(data.contentBase64)
   const bytes = new Uint8Array(bin.length)

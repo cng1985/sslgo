@@ -7,6 +7,17 @@ func PermissionCatalog() []Permission {
 		Action   string
 		Name     string
 	}{
+		{"audit", "list", "查看操作日志"},
+		{"delivery", "list", "查看发送记录"},
+		{"certificate", "import", "导入证书"},
+		{"certificate", "versions", "查看证书版本"},
+		{"certificate", "rollback", "恢复证书版本"},
+		{"remote", "manage", "管理服务器及远程部署"},
+		{"monitor", "list", "查看 HTTPS 证书监控"},
+		{"monitor", "manage", "管理 HTTPS 证书监控"},
+		{"monitor", "check", "手动检查 HTTPS 证书"},
+		{"notification", "manage", "管理及测试通知渠道"},
+		{"loginLog", "list", "查看登录日志"},
 		{"user", "list", "查看用户"},
 		{"user", "create", "创建用户"},
 		{"user", "update", "更新用户"},
@@ -72,9 +83,9 @@ func BuiltinGrants(code string) map[string]struct{} {
 	case RoleAdmin:
 		return all
 	case RoleOperator:
-		return pick(all,
+		return pick(all, "monitor:list", "monitor:manage", "monitor:check",
 			"datasource:list", "datasource:detail", "datasource:create", "datasource:update", "datasource:delete", "datasource:test", "datasource:register", "datasource:catalog",
-			"certificate:list", "certificate:detail", "certificate:create", "certificate:update", "certificate:delete", "certificate:issue", "certificate:apply", "certificate:download", "certificate:deploy",
+			"certificate:import", "certificate:versions", "certificate:rollback", "certificate:list", "certificate:detail", "certificate:create", "certificate:update", "certificate:delete", "certificate:issue", "certificate:apply", "certificate:download", "certificate:deploy",
 			"etlJob:list", "etlJob:detail", "etlJob:create", "etlJob:update", "etlJob:delete", "etlJob:execute",
 			"task:list", "task:detail",
 			"schedule:list", "schedule:create", "schedule:update", "schedule:delete", "schedule:enable", "schedule:disable",
@@ -82,7 +93,7 @@ func BuiltinGrants(code string) map[string]struct{} {
 			"dashboard:summary", "system:catalog",
 		)
 	case RoleViewer:
-		return pick(all,
+		return pick(all, "monitor:list",
 			"user:list", "role:list", "role:detail",
 			"datasource:list", "datasource:detail", "datasource:catalog",
 			"certificate:list", "certificate:detail",

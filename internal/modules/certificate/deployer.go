@@ -40,11 +40,13 @@ type NginxDeployer interface {
 	Deploy(ctx context.Context, req DeployRequest) (*DeployResult, error)
 }
 
-type nginxDeployer struct{}
+type nginxDeployer struct {
+	verify func(context.Context, string, string) error
+}
 
-func NewDeployer() NginxDeployer { return nginxDeployer{} }
+func NewDeployer() NginxDeployer { return nginxDeployer{verify: verifyReload} }
 
-func (nginxDeployer) Deploy(ctx context.Context, req DeployRequest) (*DeployResult, error) {
+func (d nginxDeployer) Deploy(ctx context.Context, req DeployRequest) (*DeployResult, error) {
 	certDir, err := process.SafeDir(req.Nginx.CertDir)
 	if err != nil {
 		return nil, err
@@ -79,22 +81,34 @@ func (nginxDeployer) Deploy(ctx context.Context, req DeployRequest) (*DeployResu
 		}
 		snaps = append(snaps, shot)
 	}
-	restore := func() {
+	restore := func() error {
+		var failure error
 		for i := len(snaps) - 1; i >= 0; i-- {
-			_ = snaps[i].restore()
+			failure = errors.Join(failure, snaps[i].restore())
 		}
+		return failure
 	}
 	if err := writeAtomic(pemPath, []byte(certBody), 0o644); err != nil {
-		restore()
-		return nil, err
+		return nil, errors.Join(err, restore())
 	}
 	if err := writeAtomic(keyPath, []byte(keyBody), 0o600); err != nil {
-		restore()
-		return nil, err
+		return nil, errors.Join(err, restore())
 	}
-	if err := applyNginx(ctx, req.Nginx); err != nil {
-		restore()
-		_ = applyNginx(ctx, req.Nginx)
+	err = applyNginx(ctx, req.Nginx)
+	if err == nil && !req.Nginx.DryRun && req.Nginx.VerifyHost != "" {
+		if e := d.verify(ctx, req.Nginx.VerifyHost, certBody); e != nil {
+			err = fmt.Errorf("部署后 TLS 验证失败: %w", e)
+		}
+	}
+	if err != nil {
+		if failure := restore(); failure != nil {
+			return nil, fmt.Errorf("%w，恢复原文件失败: %v", err, failure)
+		}
+		recovery, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if e := applyNginx(recovery, req.Nginx); e != nil {
+			return nil, fmt.Errorf("%w，恢复后重载失败: %v", err, e)
+		}
 		return nil, err
 	}
 	if req.Nginx.DryRun {

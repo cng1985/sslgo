@@ -27,6 +27,7 @@ func Open(lc fx.Lifecycle, cfg *config.Config) (*gorm.DB, error) {
 	}
 	gormCfg := &gorm.Config{
 		Logger: logger.New(slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn), logger.Config{
+			ParameterizedQueries:      true,
 			SlowThreshold:             time.Second,
 			LogLevel:                  logger.Warn,
 			IgnoreRecordNotFoundError: true,
@@ -50,6 +51,10 @@ func Open(lc fx.Lifecycle, cfg *config.Config) (*gorm.DB, error) {
 	}
 	sqlDB, err := db.DB()
 	if err != nil {
+		return nil, err
+	}
+	if err := InstallKey(db, cfg.Database.Path+".material-key"); err != nil {
+		sqlDB.Close()
 		return nil, err
 	}
 	sqlDB.SetMaxOpenConns(cfg.Database.MaxOpenConns)

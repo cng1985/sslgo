@@ -116,9 +116,10 @@ type CertificateDeployRequest struct {
 }
 
 type CertificateDownloadRequest struct {
-	ID       uint   `json:"id"`
-	Format   string `json:"format"`
-	Password string `json:"password"`
+	VersionID uint   `json:"versionId"`
+	ID        uint   `json:"id"`
+	Format    string `json:"format"`
+	Password  string `json:"password"`
 }
 
 type CertificateDownload struct {

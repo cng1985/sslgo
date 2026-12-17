@@ -2,9 +2,13 @@ package app
 
 import (
 	"go.uber.org/fx"
+	"sslplatform/internal/modules/remote"
+	"sslplatform/internal/platform/activity"
 
 	"sslplatform/internal/modules/certificate"
 	"sslplatform/internal/modules/datasource"
+	"sslplatform/internal/modules/monitor"
+	"sslplatform/internal/modules/notify"
 	"sslplatform/internal/modules/query"
 	"sslplatform/internal/modules/schedule"
 	"sslplatform/internal/modules/task"
@@ -30,10 +34,12 @@ var Module = fx.Module(
 	task.Module,
 	certificate.Module,
 	schedule.Module,
+	notify.Module,
+	monitor.Module,
 	query.Module,
 	web.Module,
 	server.Module,
-	fx.Invoke(announce),
+	fx.Invoke(database.StartBackups, remote.Register, activity.Register, announce),
 )
 
 func loggingInvoke() fx.Option {

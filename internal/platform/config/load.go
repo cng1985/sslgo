@@ -164,7 +164,7 @@ func defaults(loc location) Config {
 			ShutdownTimeout:   30 * time.Second,
 			RequestTimeout:    120 * time.Second,
 			SSETimeout:        15 * time.Minute,
-			MaxBodyBytes:      2097152,
+			MaxBodyBytes:      5242880,
 			TrustedProxies:    []string{},
 		},
 		Database: Database{

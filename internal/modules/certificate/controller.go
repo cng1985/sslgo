@@ -13,6 +13,9 @@ func NewController(svc *Resource) *Controller {
 }
 
 func RegisterRouter(r routing.Router, c *Controller) {
+	r.Protected(routing.Meta{Resource: "certificate", Action: "import", Path: "/certificate/import", Summary: "导入证书或添加版本"}, routing.Action(c.svc.Import))
+	r.Protected(routing.Meta{Resource: "certificate", Action: "versions", Path: "/certificate/versions", Summary: "证书版本列表"}, routing.Action(c.svc.Versions))
+	r.Protected(routing.Meta{Resource: "certificate", Action: "rollback", Path: "/certificate/rollback", Summary: "恢复证书材料，不直接部署"}, routing.Action(c.svc.Rollback))
 	r.Protected(routing.Meta{
 		Resource: "certificate", Action: "create", Path: "/certificate/create",
 		Summary: "创建证书申请，并自动生成签发流水线",

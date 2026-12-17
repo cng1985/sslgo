@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"sslplatform/internal/platform/netguard"
 	"strings"
 	"time"
 
@@ -466,6 +467,9 @@ func decodeNginx(config map[string]any) (NginxConfig, error) {
 }
 
 func validateNginx(cfg NginxConfig) (NginxConfig, error) {
+	if cfg.VerifyHost != "" && !netguard.ValidHost(cfg.VerifyHost) {
+		return cfg, apperror.New(400, "验证域名无效")
+	}
 	resolved, err := process.Resolve(cfg.NginxBin)
 	if err != nil {
 		return cfg, apperror.New(400, err.Error())

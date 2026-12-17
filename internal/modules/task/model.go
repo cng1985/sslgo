@@ -18,6 +18,8 @@ const (
 )
 
 type Task struct {
+	Attempt int        `json:"attempt"`
+	RetryAt *time.Time `json:"retryAt,omitempty" gorm:"index"`
 	domain.Record
 	TenantID      uint       `gorm:"index;not null" json:"tenantId"`
 	UserID        uint       `gorm:"index" json:"userId"`
