@@ -13,7 +13,7 @@ import (
 
 // RegisterStatic 注册前端资源。缺失的脚本和样式返回 404，页面路由回退到 index.html。
 func RegisterStatic(engine *gin.Engine) error {
-	sub, err := fs.Sub(Dist, "dist")
+	sub, err := frontendFS(Dist)
 	if err != nil {
 		return err
 	}

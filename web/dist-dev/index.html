@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>证枢 SSL · 前端尚未构建</title>
+  <style>
+    body { margin: 0; background: #f4f7fc; color: #183359; font: 16px/1.7 system-ui, sans-serif }
+    main { max-width: 38rem; margin: 10vh auto; padding: 2rem }
+    h1 { font-size: 1.6rem }
+    pre { padding: 1rem; border-radius: .6rem; color: #fff; background: #142948; overflow: auto }
+  </style>
+</head>
+<body>
+  <main id="app">
+    <strong>证枢 SSL</strong>
+    <h1>后端已启动，管理界面尚未构建</h1>
+    <p>请在项目根目录的终端运行以下命令。</p>
+    <pre>npm --prefix web ci
+npm --prefix web run build</pre>
+    <p>构建完成后，在 GoLand 重新运行 Go 程序，再刷新此页面。</p>
+    <p>开发时也可以运行 <code>npm --prefix web run dev</code>，打开 Vite 输出的本地地址。默认代理使用后端的 8080 端口。</p>
+  </main>
+</body>
+</html>

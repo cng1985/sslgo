@@ -201,10 +201,14 @@ HTTP-01 在签发前必须能通过 80 端口提供 `webroot/.well-known/acme-ch
 
 ## 前端与 embed
 
-```go
-//go:embed all:dist
-var Dist embed.FS
+在 GoLand 中可以直接运行 `cmd/server/main.go`。没有生成 `web/dist/index.html` 时，后端 API 仍然可用，浏览器会显示内置的前端构建指引。要显示完整管理台，请在项目根目录执行以下命令，然后重新编译运行 Go 程序。
+
+```sh
+npm --prefix web ci
+npm --prefix web run build
 ```
+
+开发时也可以在安装依赖后运行 `npm --prefix web run dev`，打开 Vite 输出的本地地址。开发服务器默认把 `/api` 代理到 `http://127.0.0.1:8080`。
 
 `web` 目录嵌入 `dist`。Gin 托管静态文件，未知的页面路径回退到 `index.html`，因此 Vue Router 的 history 模式可用。缺失的 JS、CSS 和图片返回 404。`/api` 只接受 POST。`GET /health/live` 与 `GET /health/ready` 返回真实的 200 或 503。
 
@@ -297,7 +301,7 @@ sudo sh /opt/sslplatform/sslplatform.sh logs
 
 ## 测试
 
-前端产物 `web/dist/` 不纳入 Git。首次执行 Go 检查前运行 `make web`，或直接使用 `make test` 自动补建缺失的前端资源。
+前端产物 `web/dist/` 不纳入 Git。直接运行 Go 测试无需 Node.js。使用 `make test` 可自动补建缺失的前端资源。
 
 ```sh
 go vet ./...
